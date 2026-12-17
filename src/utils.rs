@@ -1,10 +1,10 @@
-use std::io::IsTerminal;
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use ureq::Body;
 use ureq::http::Response;
+use ureq::{Body, BodyReader};
 
 #[derive(Debug)]
 pub enum CliError {
@@ -166,6 +166,19 @@ pub fn api_post_without_key(url: &str, body: &serde_json::Value) -> Result<Respo
             .send_json(body)
             .map_err(|e| api_err(e.to_string()))
     })
+}
+
+/// Arrow's `StreamReader` treats an `UnexpectedEof` error as the end of the stream, so an
+/// interrupted response is reported with a different error kind.
+pub struct ArrowBodyReader(pub BodyReader<'static>);
+
+impl io::Read for ArrowBodyReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => io::Error::new(io::ErrorKind::ConnectionAborted, e),
+            _ => e,
+        })
+    }
 }
 
 fn retry_after_delay(response: &Response<Body>) -> Duration {

@@ -6,7 +6,9 @@ use duckdb::arrow::ipc::reader::StreamReader;
 use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
-use crate::utils::{api_post, input_err, open_db, parse_string_list, resolve_relative_datetime};
+use crate::utils::{
+    ArrowBodyReader, api_post, input_err, open_db, parse_string_list, resolve_relative_datetime,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -79,7 +81,8 @@ pub fn run(
         ensure_spans_table(conn)?;
         conn.execute_batch("CREATE TEMPORARY TABLE spans_staging AS SELECT * FROM spans LIMIT 0")?;
 
-        let reader = StreamReader::try_new(response.into_body().into_reader(), None)?;
+        let reader =
+            StreamReader::try_new(ArrowBodyReader(response.into_body().into_reader()), None)?;
         let schema = reader.schema();
         let col_list = schema
             .fields()
