@@ -227,6 +227,9 @@ fn check_response(response: &mut Response<Body>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
     use super::*;
 
     fn resp(status: u16) -> Response<Body> {
@@ -330,6 +333,22 @@ mod tests {
             };
             assert_eq!(variant, expect_variant, "status {status}");
         }
+    }
+
+    #[test]
+    fn test_arrow_body_reader_interrupted_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]).unwrap();
+            let head = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+            stream.write_all(head).unwrap();
+        });
+        let response = api_get(&url, "test-key", &[]).unwrap();
+        let reader = ArrowBodyReader(response.into_body().into_reader());
+        let err = io::read_to_string(reader).unwrap_err();
+        assert_ne!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 }
 
