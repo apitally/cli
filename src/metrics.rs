@@ -6,7 +6,9 @@ use duckdb::arrow::ipc::reader::StreamReader;
 use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
-use crate::utils::{api_post, input_err, open_db, parse_string_list, resolve_relative_datetime};
+use crate::utils::{
+    ArrowBodyReader, api_post, input_err, open_db, parse_string_list, resolve_relative_datetime,
+};
 
 pub(crate) fn ensure_metrics_table(conn: &duckdb::Connection) -> Result<()> {
     conn.execute_batch(
@@ -106,7 +108,8 @@ pub fn run(
             "CREATE TEMPORARY TABLE metrics_staging AS SELECT * FROM metrics LIMIT 0",
         )?;
 
-        let reader = StreamReader::try_new(response.into_body().into_reader(), None)?;
+        let reader =
+            StreamReader::try_new(ArrowBodyReader(response.into_body().into_reader()), None)?;
         let col_list = reader
             .schema()
             .fields()
