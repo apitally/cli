@@ -51,7 +51,7 @@ mod tests {
         let conn = open_db(&db_path).unwrap();
         conn.execute_batch(
             "CREATE TABLE apps (app_id INTEGER); INSERT INTO apps VALUES (1);
-             CREATE TABLE application_logs (message VARCHAR);",
+             CREATE TABLE unknown_table (id INTEGER);",
         )
         .unwrap();
         drop(conn);

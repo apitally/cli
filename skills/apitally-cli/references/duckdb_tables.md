@@ -229,7 +229,7 @@ Populated by `spans --db`. Refetching a span replaces the whole row, so fields o
 
 ## Tables from older versions
 
-Missing columns are added to existing tables automatically. `apps`, `app_envs`, `consumers`, `consumer_groups` and `endpoints` are recreated automatically if their layout changed. Other tables with a changed layout, such as a `spans` table with `start_time_ns`, stop the command with exit code 4; see [reset-db](commands.md#tables-from-older-versions). An `application_logs` table from older versions is no longer written, but stays until a reset.
+Missing columns are added to existing tables automatically. `apps`, `app_envs`, `consumers`, `consumer_groups` and `endpoints` are recreated automatically if their layout changed. Other tables with a changed layout, such as a `spans` table with `start_time_ns`, stop the command with exit code 4; see [reset-db](commands.md#tables-from-older-versions).
 
 ## Relationships
 
