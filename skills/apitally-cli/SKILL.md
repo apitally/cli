@@ -277,7 +277,7 @@ See [references/duckdb_json_functions.md](references/duckdb_json_functions.md) f
 
 ### Time columns, date truncation and grouping
 
-Most time columns are `TIMESTAMPTZ`. SQL output, date functions, and casts like `timestamp::DATE` use the system time zone. For UTC boundaries, use `timestamp AT TIME ZONE 'UTC'`:
+Most time columns are `TIMESTAMPTZ`. SQL output, date functions, casts like `timestamp::DATE`, and timestamp literals without an offset use the system time zone, while CLI flags read datetimes without an offset as UTC. In SQL, write `'<since>'` with an offset, such as `'2026-01-01T00:00:00Z'`. For UTC boundaries, use `timestamp AT TIME ZONE 'UTC'`:
 
 ```sql
 SELECT date_trunc('day', timestamp AT TIME ZONE 'UTC') AS day, count(*) AS n
