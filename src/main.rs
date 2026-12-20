@@ -350,8 +350,8 @@ enum Command {
         sort_direction: Option<String>,
 
         /// Maximum number of rows to return, applied after sorting (default and maximum: 1,000,000)
-        #[arg(long)]
-        limit: Option<i64>,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
 
         #[command(flatten)]
         db: DbArgs,
@@ -472,8 +472,8 @@ enum Command {
         ///
         /// Applied after sorting. Without --sort-by or --sort-direction, these are
         /// the newest rows in the time range.
-        #[arg(long)]
-        limit: Option<i64>,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
 
         #[command(flatten)]
         db: DbArgs,
@@ -603,8 +603,8 @@ enum Command {
         ///
         /// Applied after sorting. Without --sort-by or --sort-direction, these are
         /// the newest spans in the time range.
-        #[arg(long)]
-        limit: Option<i64>,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
 
         #[command(flatten)]
         db: DbArgs,

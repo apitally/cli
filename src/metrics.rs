@@ -67,7 +67,7 @@ pub fn run(
     timezone: Option<&str>,
     sort_by: Option<&str>,
     sort_direction: Option<&str>,
-    limit: Option<i64>,
+    limit: Option<u64>,
     db: Option<&Path>,
     api_key: Option<&str>,
     api_base_url: Option<&str>,
