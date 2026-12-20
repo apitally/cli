@@ -163,15 +163,14 @@ pub fn write_ndjson<T: Serialize>(mut writer: impl Write, rows: &[T]) -> Result<
 
 /// Send durations as positive ISO 8601 values so the API counts back from the time of each request.
 pub fn normalize_time_bound(s: &str) -> String {
-    let unsigned = s.strip_prefix('-').unwrap_or(s);
-    if unsigned.starts_with(['P', 'p']) {
-        return unsigned.to_ascii_uppercase();
+    if s.starts_with(['P', 'p']) {
+        return s.to_ascii_uppercase();
     }
-    let digits = unsigned.bytes().take_while(u8::is_ascii_digit).count();
+    let digits = s.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 {
         return s.to_owned();
     }
-    let (amount, unit) = unsigned.split_at(digits);
+    let (amount, unit) = s.split_at(digits);
     match unit {
         "m" => format!("PT{amount}M"),
         "h" => format!("PT{amount}H"),
@@ -422,11 +421,7 @@ mod tests {
             ("2h", "PT2H"),
             ("31d", "P31D"),
             ("1w", "P1W"),
-            ("-2h", "PT2H"),
             ("p14d", "P14D"),
-            ("-P14D", "P14D"),
-            ("-PT30M", "PT30M"),
-            ("-P3M", "P3M"),
         ] {
             assert_eq!(normalize_time_bound(input), expected);
         }
