@@ -208,7 +208,7 @@ Example NDJSON output (without `--db`):
 npx @apitally/cli metrics <app-id> --since <datetime> --metrics <json> \
   [--until <datetime>] [--interval <interval>] [--group-by <json>] \
   [--filters <json>] [--timezone <tz>] [--sort-by <metric>] \
-  [--sort-direction <asc|desc>] [--limit <n>] [--db [<path>]]
+  [--sort-direction <asc|desc>] [--limit <n>] [--db [<path>]] [--append]
 ```
 
 Fetch aggregated metrics for an app. Outputs NDJSON to stdout by default.
@@ -224,10 +224,11 @@ Fetch aggregated metrics for an app. Outputs NDJSON to stdout by default.
 - `--sort-direction`: `asc` or `desc`. Without `--sort-by`, sorts by the first metric
 - `--limit`: Maximum number of rows, applied after sorting (default and maximum: 1,000,000)
 - `--db`: Write to the `metrics` table in DuckDB instead of outputting NDJSON to stdout
+- `--append`: With `--db`, keep the app's stored rows instead of replacing them
 
 **Order:** with `--interval`, rows are ordered by time, oldest first, and sort options are not allowed. Without `--interval`, rows are sorted by the first metric, ascending for `apdex_score` and descending for every other metric, unless the sort options say otherwise. Combine sort options with `--limit` for top lists, such as the 10 slowest endpoints.
 
-**Replacement in DuckDB:** stored rows of the same app whose periods fall entirely within the time range of the new rows are deleted before the new rows are inserted, even if the query was limited or filtered. An empty result leaves stored rows alone. Use a separate `--db` file to keep results of different groupings or filters for overlapping time ranges.
+**Replacement in DuckDB:** each fetch replaces all stored rows of the app, also with an empty result. With `--append`, rows of several queries share the table: filter by the columns a query fills (e.g. `path IS NOT NULL`) so that sums don't count the same requests twice, and don't append the same query twice.
 
 ### Available metrics
 

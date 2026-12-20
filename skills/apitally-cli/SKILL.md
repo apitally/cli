@@ -49,7 +49,7 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 - `endpoints <app-id> [--env <env>]... [--method <methods>]... [--path <pattern>]... [--limit <n>] [--db [<path>]]` -- list endpoints with targets and expected errors
 - `annotations <app-id> [--env <env>]... [--since <dt>] [--until <dt>] [--limit <n>] [--db [<path>]]` -- list annotations, newest first
 - `alerts <app-id> [--env <env>]... [--alert-rule-id <id>]... [--since <dt>] [--until <dt>] [--limit <n>] [--db [<path>]]` -- list alerts, newest first
-- `metrics <app-id> --since <dt> [--until <dt>] --metrics <json> [--interval <interval>] [--group-by <json>] [--filters <json>] [--timezone <tz>] [--sort-by <metric>] [--sort-direction <asc|desc>] [--limit <n>] [--db [<path>]]` -- fetch aggregated metrics
+- `metrics <app-id> --since <dt> [--until <dt>] --metrics <json> [--interval <interval>] [--group-by <json>] [--filters <json>] [--timezone <tz>] [--sort-by <metric>] [--sort-direction <asc|desc>] [--limit <n>] [--db [<path>]] [--append]` -- fetch aggregated metrics
 - `request-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch request logs, newest first (max 1,000,000 rows at once)
 - `spans <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch individual spans, newest first
 - `request-details <app-id> <request-uuid>` -- fetch full details for a single request (headers, payloads, exception, consumer, application logs, and spans) as one JSON object
@@ -104,6 +104,8 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
      CPU and memory: `--metrics cpu_percent_avg,memory_rss_mb_max --group-by env --interval PT1H` (group and filter only by `env`; at most 31 days back)
 
      Without `--interval`, rows are sorted by the first metric (descending, but ascending for `apdex_score`). Sort options can't be combined with `--interval`.
+
+     With `--db`, each metrics fetch replaces the app's stored metrics. Add `--append` to keep them, e.g. to store CPU by `env` next to requests by endpoint.
 
    - **Request logs** - for individual requests: errors, exceptions, headers, payloads, or requests to correlate with traces. Narrow fields and filters to avoid unnecessary volume. Refetching replaces whole records in DuckDB, clearing omitted fields; select every field still needed.
 

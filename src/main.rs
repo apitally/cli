@@ -254,9 +254,7 @@ enum Command {
     /// Retrieve aggregated metrics for an app
     ///
     /// Outputs newline-delimited JSON (one object per line).
-    /// With --db, inserts rows into the `metrics` table instead. Stored rows of the
-    /// app whose periods fall entirely within the time range of the new rows are
-    /// replaced, even for a limited or filtered query. An empty result keeps them.
+    /// With --db, replaces the app's rows in the `metrics` table instead.
     ///
     /// Datetimes without a timezone are UTC.
     Metrics {
@@ -355,6 +353,10 @@ enum Command {
 
         #[command(flatten)]
         db: DbArgs,
+
+        /// Keep the app's stored rows in the `metrics` table instead of replacing them
+        #[arg(long, requires = "db")]
+        append: bool,
     },
 
     /// Retrieve request log data for an app, newest first
@@ -797,6 +799,7 @@ fn run(cli: Cli) -> Result<()> {
             sort_direction,
             limit,
             db,
+            append,
         } => metrics::run(
             app_id,
             &since,
@@ -810,6 +813,7 @@ fn run(cli: Cli) -> Result<()> {
             sort_direction.as_deref(),
             limit,
             utils::resolve_db(db.db)?.as_deref(),
+            append,
             api.api_key.as_deref(),
             api.api_base_url.as_deref(),
             stdout,

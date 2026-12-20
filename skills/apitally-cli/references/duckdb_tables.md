@@ -2,7 +2,7 @@
 
 Tables are created automatically when using the `--db` flag with `apps`, `consumers`, `consumer-groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request-logs` or `spans`. DuckDB uses a [PostgreSQL-compatible SQL dialect](https://duckdb.org/docs/stable/sql/dialect/overview).
 
-Each table has a key (the `UNIQUE` constraint). Refetched rows replace stored rows with the same key; other rows are kept. The exception is `metrics`, which replaces rows by time range rather than by key.
+Each table has a key (the `UNIQUE` constraint). Refetched rows replace stored rows with the same key; other rows are kept. The exception is `metrics`, which replaces all stored rows of the app unless `--append` is given.
 
 JSON outputs call IDs `id`; the tables name them after the object, such as `consumer_id` or `alert_id`.
 
@@ -159,7 +159,7 @@ CREATE TABLE metrics (
 );
 ```
 
-Columns are only populated if included in `--metrics` or `--group-by` during fetch. No unique constraint: before new rows are inserted, stored rows of the same app whose periods fall entirely within the time range of the new rows are deleted, even for a limited or filtered query. An empty result keeps stored rows. Columns added in newer CLI versions are added to existing tables automatically, with null values in older rows.
+Columns are only populated if included in `--metrics` or `--group-by` during fetch. No unique constraint: each fetch replaces all stored rows of the app unless `--append` is given. Columns added in newer CLI versions are added to existing tables automatically, with null values in older rows.
 
 ## request_logs
 

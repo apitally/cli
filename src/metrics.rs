@@ -69,6 +69,7 @@ pub fn run(
     sort_direction: Option<&str>,
     limit: Option<u64>,
     db: Option<&Path>,
+    append: bool,
     api_key: Option<&str>,
     api_base_url: Option<&str>,
     mut writer: impl io::Write,
@@ -148,11 +149,13 @@ pub fn run(
         );
     }
 
-    // Replace the app's rows with periods that fall entirely within the time range of the new rows
+    let delete_sql = if append {
+        String::new()
+    } else {
+        format!("DELETE FROM metrics WHERE app_id = {app_id};")
+    };
     conn.execute_batch(&format!(
-        "DELETE FROM metrics WHERE app_id = {app_id} \
-             AND period_start >= (SELECT MIN(period_start) FROM metrics_staging) \
-             AND period_end <= (SELECT MAX(period_end) FROM metrics_staging); \
+        "{delete_sql} \
          INSERT INTO metrics BY NAME SELECT * FROM metrics_staging; \
          DROP TABLE metrics_staging;"
     ))?;
@@ -207,6 +210,7 @@ mod tests {
         metrics: &str,
         group_by: Option<&str>,
         db: Option<&Path>,
+        append: bool,
     ) -> Result<Vec<u8>> {
         let mut buf = Vec::new();
         run(
@@ -222,6 +226,7 @@ mod tests {
             None,
             None,
             db,
+            append,
             Some("test-key"),
             Some(&server.url()),
             &mut buf,
@@ -262,6 +267,7 @@ mod tests {
             None,
             None,
             None,
+            false,
             Some("test-key"),
             Some(&server.url()),
             &mut buf,
@@ -307,6 +313,7 @@ mod tests {
                 sort_direction,
                 Some(10),
                 None,
+                false,
                 Some("test-key"),
                 Some(&server.url()),
                 Vec::new(),
@@ -354,6 +361,7 @@ mod tests {
                 json!({"group_by": ["method", "expected_error"]}),
             ))
             .with_body(body)
+            .expect(2)
             .create();
         let (_dir, db_path) = temp_db();
 
@@ -375,9 +383,9 @@ mod tests {
             "requests,request_size_avg,apdex_satisfied,apdex_score",
             Some("method,expected_error"),
             Some(&db_path),
+            false,
         )
         .unwrap();
-        mock.assert();
         assert!(output.is_empty());
 
         let conn = open_db(&db_path).unwrap();
@@ -396,8 +404,26 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        // The app's POST row in the new time range is replaced; the other app's row stays
-        assert_eq!((count, matching, old_rows), (2049 + 1, 2049, 2));
+        // The app's rows are replaced; the other app's row stays
+        assert_eq!((count, matching, old_rows), (2049 + 1, 2049, 1));
+        drop(conn);
+
+        run_metrics(
+            &server,
+            "requests,request_size_avg,apdex_satisfied,apdex_score",
+            Some("method,expected_error"),
+            Some(&db_path),
+            true,
+        )
+        .unwrap();
+        mock.assert();
+        let count: i64 = open_db(&db_path)
+            .unwrap()
+            .query_row("SELECT count(*) FROM metrics WHERE app_id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 2049 * 2);
     }
 
     #[test]
@@ -428,6 +454,7 @@ mod tests {
             "cpu_percent_avg,cpu_percent_max,memory_rss_mb_avg",
             Some("env"),
             Some(&db_path),
+            false,
         )
         .unwrap();
         let matching: i64 = open_db(&db_path)
@@ -469,7 +496,7 @@ mod tests {
                 .mock("POST", "/v2/apps/1/metrics")
                 .with_body(body)
                 .create();
-            let err = run_metrics(&server, "requests", None, Some(&db_path)).unwrap_err();
+            let err = run_metrics(&server, "requests", None, Some(&db_path), false).unwrap_err();
             assert!(err.to_string().contains(message), "{err}");
             let requests: Vec<i64> = open_db(&db_path)
                 .unwrap()
@@ -496,7 +523,7 @@ mod tests {
         drop(conn);
 
         let server = mockito::Server::new();
-        let err = run_metrics(&server, "requests", None, Some(&db_path)).unwrap_err();
+        let err = run_metrics(&server, "requests", None, Some(&db_path), false).unwrap_err();
         assert_eq!(crate::exit_code(&err), 4);
         assert!(err.to_string().contains("'metrics' table"), "{err}");
         assert!(err.to_string().contains("reset-db"), "{err}");
