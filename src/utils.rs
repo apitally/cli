@@ -205,16 +205,20 @@ struct Page<T> {
 }
 
 /// Fetches the pages of a list until the last page or until `limit` rows, and passes each page to `handle_page`.
-/// Returns the number of rows.
+/// With a `progress` message, prints the running row count followed by the message.
 pub fn fetch_pages<T: DeserializeOwned>(
     url: &str,
     api_key: &str,
     query: &[(&str, String)],
     limit: Option<u64>,
+    progress: Option<&str>,
     mut handle_page: impl FnMut(Vec<T>) -> Result<()>,
-) -> Result<u64> {
+) -> Result<()> {
     let mut total = 0;
     let mut next_token = None;
+    if let Some(message) = progress {
+        eprint!("0 {message}...");
+    }
     loop {
         let page_size = limit.map_or(PAGE_SIZE, |limit| PAGE_SIZE.min(limit - total));
         let mut page_query = query.to_vec();
@@ -226,11 +230,18 @@ pub fn fetch_pages<T: DeserializeOwned>(
         let page: Page<T> = response.body_mut().read_json()?;
         total += page.data.len() as u64;
         handle_page(page.data)?;
+        if let Some(message) = progress {
+            eprint!("\r{total} {message}...");
+        }
         match page.next_token {
             Some(token) if limit.is_none_or(|limit| total < limit) => next_token = Some(token),
-            _ => return Ok(total),
+            _ => break,
         }
     }
+    if progress.is_some() {
+        eprintln!("\nDone.");
+    }
+    Ok(())
 }
 
 pub fn api_get(url: &str, api_key: &str, query: &[(&str, String)]) -> Result<Response<Body>> {

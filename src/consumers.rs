@@ -62,10 +62,14 @@ pub fn run(
     }
 
     let Some(db_path) = db else {
-        fetch_pages(&url, &api_key, &query, limit, |consumers: Vec<Consumer>| {
-            write_ndjson(&mut writer, &consumers)
-        })?;
-        return Ok(());
+        return fetch_pages(
+            &url,
+            &api_key,
+            &query,
+            limit,
+            None,
+            |consumers: Vec<Consumer>| write_ndjson(&mut writer, &consumers),
+        );
     };
     let conn = open_db(db_path)?;
     ensure_table(&conn, &CONSUMERS_TABLE)?;
@@ -74,26 +78,32 @@ pub fn run(
             app_id, consumer_id, identifier, name, \"group\", attributes, created_at, last_request_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
-    let total = fetch_pages(&url, &api_key, &query, limit, |consumers: Vec<Consumer>| {
-        for consumer in consumers {
-            stmt.execute(duckdb::params![
-                app_id,
-                consumer.id,
-                consumer.identifier,
-                consumer.name,
-                consumer.group,
-                consumer.attributes.to_string(),
-                consumer.created_at,
-                consumer.last_request_at,
-            ])?;
-        }
-        Ok(())
-    })?;
-    eprintln!(
-        "{total} consumers written to table 'consumers' in {}.\nDone.",
+    let progress = format!(
+        "consumers written to table 'consumers' in {}",
         db_path.display()
     );
-    Ok(())
+    fetch_pages(
+        &url,
+        &api_key,
+        &query,
+        limit,
+        Some(&progress),
+        |consumers: Vec<Consumer>| {
+            for consumer in consumers {
+                stmt.execute(duckdb::params![
+                    app_id,
+                    consumer.id,
+                    consumer.identifier,
+                    consumer.name,
+                    consumer.group,
+                    consumer.attributes.to_string(),
+                    consumer.created_at,
+                    consumer.last_request_at,
+                ])?;
+            }
+            Ok(())
+        },
+    )
 }
 
 #[cfg(test)]

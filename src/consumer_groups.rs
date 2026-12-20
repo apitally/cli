@@ -41,14 +41,14 @@ pub fn run(
     let query: Vec<(&str, String)> = names.iter().map(|v| ("name", v.clone())).collect();
 
     let Some(db_path) = db else {
-        fetch_pages(
+        return fetch_pages(
             &url,
             &api_key,
             &query,
             limit,
+            None,
             |groups: Vec<ConsumerGroup>| write_ndjson(&mut writer, &groups),
-        )?;
-        return Ok(());
+        );
     };
     let conn = open_db(db_path)?;
     ensure_table(&conn, &CONSUMER_GROUPS_TABLE)?;
@@ -56,11 +56,16 @@ pub fn run(
         "INSERT OR REPLACE INTO consumer_groups (app_id, consumer_group_id, name, consumers)
          VALUES (?, ?, ?, ?)",
     )?;
-    let total = fetch_pages(
+    let progress = format!(
+        "consumer groups written to table 'consumer_groups' in {}",
+        db_path.display()
+    );
+    fetch_pages(
         &url,
         &api_key,
         &query,
         limit,
+        Some(&progress),
         |groups: Vec<ConsumerGroup>| {
             for group in groups {
                 stmt.execute(duckdb::params![
@@ -72,12 +77,7 @@ pub fn run(
             }
             Ok(())
         },
-    )?;
-    eprintln!(
-        "{total} consumer groups written to table 'consumer_groups' in {}.\nDone.",
-        db_path.display()
-    );
-    Ok(())
+    )
 }
 
 #[cfg(test)]

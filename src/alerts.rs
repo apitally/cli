@@ -68,10 +68,9 @@ pub fn run(
     }
 
     let Some(db_path) = db else {
-        fetch_pages(&url, &api_key, &query, limit, |alerts: Vec<Alert>| {
+        return fetch_pages(&url, &api_key, &query, limit, None, |alerts: Vec<Alert>| {
             write_ndjson(&mut writer, &alerts)
-        })?;
-        return Ok(());
+        });
     };
     let conn = open_db(db_path)?;
     ensure_table(&conn, &ALERTS_TABLE)?;
@@ -80,27 +79,30 @@ pub fn run(
             app_id, alert_id, type, alert_rule_id, name, env, triggered_at, resolved_at, muted
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
-    let total = fetch_pages(&url, &api_key, &query, limit, |alerts: Vec<Alert>| {
-        for alert in alerts {
-            stmt.execute(duckdb::params![
-                app_id,
-                alert.id,
-                alert.r#type,
-                alert.alert_rule_id,
-                alert.name,
-                alert.env,
-                alert.triggered_at,
-                alert.resolved_at,
-                alert.muted,
-            ])?;
-        }
-        Ok(())
-    })?;
-    eprintln!(
-        "{total} alerts written to table 'alerts' in {}.\nDone.",
-        db_path.display()
-    );
-    Ok(())
+    let progress = format!("alerts written to table 'alerts' in {}", db_path.display());
+    fetch_pages(
+        &url,
+        &api_key,
+        &query,
+        limit,
+        Some(&progress),
+        |alerts: Vec<Alert>| {
+            for alert in alerts {
+                stmt.execute(duckdb::params![
+                    app_id,
+                    alert.id,
+                    alert.r#type,
+                    alert.alert_rule_id,
+                    alert.name,
+                    alert.env,
+                    alert.triggered_at,
+                    alert.resolved_at,
+                    alert.muted,
+                ])?;
+            }
+            Ok(())
+        },
+    )
 }
 
 #[cfg(test)]

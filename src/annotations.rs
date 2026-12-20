@@ -58,14 +58,14 @@ pub fn run(
     }
 
     let Some(db_path) = db else {
-        fetch_pages(
+        return fetch_pages(
             &url,
             &api_key,
             &query,
             limit,
+            None,
             |annotations: Vec<Annotation>| write_ndjson(&mut writer, &annotations),
-        )?;
-        return Ok(());
+        );
     };
     let conn = open_db(db_path)?;
     ensure_table(&conn, &ANNOTATIONS_TABLE)?;
@@ -74,11 +74,16 @@ pub fn run(
             app_id, annotation_id, label, timestamp, env, url, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?;
-    let total = fetch_pages(
+    let progress = format!(
+        "annotations written to table 'annotations' in {}",
+        db_path.display()
+    );
+    fetch_pages(
         &url,
         &api_key,
         &query,
         limit,
+        Some(&progress),
         |annotations: Vec<Annotation>| {
             for annotation in annotations {
                 stmt.execute(duckdb::params![
@@ -93,12 +98,7 @@ pub fn run(
             }
             Ok(())
         },
-    )?;
-    eprintln!(
-        "{total} annotations written to table 'annotations' in {}.\nDone.",
-        db_path.display()
-    );
-    Ok(())
+    )
 }
 
 #[cfg(test)]

@@ -54,10 +54,14 @@ pub fn run(
     query.extend(paths.iter().map(|v| ("path", v.clone())));
 
     let Some(db_path) = db else {
-        fetch_pages(&url, &api_key, &query, limit, |endpoints: Vec<Endpoint>| {
-            write_ndjson(&mut writer, &endpoints)
-        })?;
-        return Ok(());
+        return fetch_pages(
+            &url,
+            &api_key,
+            &query,
+            limit,
+            None,
+            |endpoints: Vec<Endpoint>| write_ndjson(&mut writer, &endpoints),
+        );
     };
     let conn = open_db(db_path)?;
     ensure_table(&conn, &ENDPOINTS_TABLE)?;
@@ -67,26 +71,32 @@ pub fn run(
             expected_error_status_codes
         ) VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS INTEGER[]))",
     )?;
-    let total = fetch_pages(&url, &api_key, &query, limit, |endpoints: Vec<Endpoint>| {
-        for endpoint in endpoints {
-            stmt.execute(duckdb::params![
-                app_id,
-                endpoint.method,
-                endpoint.path,
-                endpoint.summary,
-                endpoint.description,
-                endpoint.excluded,
-                endpoint.target_response_time_ms,
-                serde_json::to_string(&endpoint.expected_error_status_codes)?,
-            ])?;
-        }
-        Ok(())
-    })?;
-    eprintln!(
-        "{total} endpoints written to table 'endpoints' in {}.\nDone.",
+    let progress = format!(
+        "endpoints written to table 'endpoints' in {}",
         db_path.display()
     );
-    Ok(())
+    fetch_pages(
+        &url,
+        &api_key,
+        &query,
+        limit,
+        Some(&progress),
+        |endpoints: Vec<Endpoint>| {
+            for endpoint in endpoints {
+                stmt.execute(duckdb::params![
+                    app_id,
+                    endpoint.method,
+                    endpoint.path,
+                    endpoint.summary,
+                    endpoint.description,
+                    endpoint.excluded,
+                    endpoint.target_response_time_ms,
+                    serde_json::to_string(&endpoint.expected_error_status_codes)?,
+                ])?;
+            }
+            Ok(())
+        },
+    )
 }
 
 #[cfg(test)]
