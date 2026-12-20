@@ -290,7 +290,8 @@ pub fn api_post(
             .config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_recv_response(Some(Duration::from_secs(15)))
+            // The API waits for the first result before sending headers. Allow 30s for the query plus 5s for overhead.
+            .timeout_recv_response(Some(Duration::from_secs(35)))
             .build()
             .send_json(body)
             .map_err(|e| api_err(e.to_string()))
