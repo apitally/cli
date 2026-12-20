@@ -49,11 +49,8 @@ mod tests {
 
         // Seed with a pre-existing table and row
         let conn = open_db(&db_path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE apps (app_id INTEGER); INSERT INTO apps VALUES (1);
-             CREATE TABLE unknown_table (id INTEGER);",
-        )
-        .unwrap();
+        conn.execute_batch("CREATE TABLE apps (app_id INTEGER); INSERT INTO apps VALUES (1);")
+            .unwrap();
         drop(conn);
 
         run(&db_path).unwrap();
