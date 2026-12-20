@@ -117,20 +117,17 @@ Each command module exposes a `pub fn run(...)` that does all the work: resolve 
 | `input_err()` | 4         | Bad user input, 400/404/422       |
 | `api_err()`   | 5         | Server errors, transport failures |
 
-Exit code 2 comes from clap (usage errors). `check_response` in `utils.rs` centralizes HTTP status-to-error mapping, and prints the message and validation details of v2 error responses, falling back to the raw body for other responses.
+Exit code 2 comes from clap (usage errors). `check_response` in `utils.rs` centralizes HTTP status-to-error mapping.
 
 ### HTTP conventions
 
-API requests use `api_get`/`api_post` helpers in `utils.rs`. The API key is sent as `Authorization: Bearer <key>`. The device login flow in `auth.rs` uses the unauthenticated `api_post_without_key` and the v1 `cli-auth` routes.
+API requests use `api_get`/`api_post` helpers in `utils.rs`. The API key is sent as a Bearer token. The device login flow in `auth.rs` uses `/v1/cli-auth/*`, because API v2 has no login routes.
 
-- **Lists** (`consumers`, `consumer-groups`, `endpoints`, `annotations`, `alerts`) use `fetch_pages`, which follows `next_token` with up to 1,000 rows per page and stops at `--limit`. Repeated filter flags become repeated query parameters.
-- **Queries** (`metrics`, `request-logs`, `spans`) send one POST with a JSON body and an `Accept` header that selects the stream format: `application/x-ndjson` for stdout, `application/vnd.apache.arrow.stream` for `--db`. They always send explicit `fields`, `metrics` and `group_by`.
+Query commands (`metrics`, `request-logs`, `spans`) must send an `Accept` header; without it the API returns a single page of JSON instead of a stream. They must also send explicit `fields`, `metrics` and `group_by`, because a database import fails on any column its table lacks.
 
 ### DuckDB tables
 
-Each table has one `TableDefinition` (name, `CREATE TABLE` statement, refetchable flag) in its command module. `ensure_table` runs before every write: it creates a missing table, adds missing columns, recreates a refetchable table (`apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`) with any other difference, and fails with an input error for other tables. Don't write `ALTER TABLE` migrations; add the column to the definition. `reset_db.rs` lists all definitions.
-
-Streaming imports stage Arrow batches in a temporary table and replace stored rows only after the whole stream was read. `staging_insert_sql` builds the staging insert from the Arrow schema and fails if the table lacks a column. Span time columns are `TIMESTAMP_NS`: `spans.rs` removes the Arrow timezone from timestamps before registration, as duckdb-rs would otherwise import them as microsecond `TIMESTAMPTZ`.
+Never write `ALTER TABLE` migrations. Add the column to the table's `TableDefinition`, and add new tables to `reset_db.rs`.
 
 ## Tests
 
@@ -139,7 +136,7 @@ Inline `#[cfg(test)] mod tests` in each source file. Run with `cargo test`.
 - **Few, coarse-grained tests**: each command module typically has just two tests — `test_run_ndjson` and `test_run_with_db` — that call the module's `run()` function end-to-end with a mock HTTP server. Not many small unit tests.
 - **HTTP mocking**: `mockito` — tests register endpoints with canned responses and assert they were called.
 - **Output capture**: `run()` functions accept `impl Write`; tests pass a `Vec<u8>` buffer and assert on the NDJSON output. DB tests query the written rows instead.
-- **Shared helpers** in `utils::test_utils`: `temp_db()` (temp dir + DB path), `parse_ndjson()` (deserialize NDJSON from buffer), `query_is()` (request matcher for exact query parameters, including repeated ones, which `mockito::Matcher::UrlEncoded` can't match).
+- **Shared helpers** in `utils::test_utils`: `temp_db()` (temp dir + DB path), `parse_ndjson()` (deserialize NDJSON from buffer), `query_is()` (matches exact query parameters, including repeated ones, which `mockito::Matcher::UrlEncoded` can't).
 - **CI** (`.github/workflows/tests.yaml`): `cargo fmt --check`, `cargo clippy`, `cargo llvm-cov`.
 
 ## Conventions
