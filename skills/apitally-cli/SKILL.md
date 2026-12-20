@@ -23,7 +23,7 @@ Run commands with `npx` (no install needed):
 npx @apitally/cli <command> [--api-key <key>]
 ```
 
-A team-scoped API key is required to use the CLI. The `auth` command saves an API key to `~/.apitally/auth.json`, which is then used by all subsequent commands unless overridden by the `--api-key` flag. If any command exits with code 3 (auth error), ask the user to run `npx @apitally/cli auth` to authenticate, then continue.
+A team-scoped API key is required to use the CLI. The `auth` command saves an API key to `~/.apitally/auth.json`, which is then used by all subsequent commands unless overridden by the `--api-key` flag. If a command exits with code 3 and the error is about the API key, ask the user to run `npx @apitally/cli auth`, then continue.
 
 List results and SQL queries output NDJSON to stdout by default; `request-details` and `whoami` output one JSON object. With `--db`, fetching commands write to DuckDB instead (`~/.apitally/data.duckdb` by default), enabling queries via `sql`.
 
@@ -293,14 +293,14 @@ If a command exits with code 4 and reports that a table has a layout from an old
 
 ## Exit Codes
 
-| Code | Meaning                         |
-| ---- | ------------------------------- |
-| 0    | Success                         |
-| 1    | Unknown error                   |
-| 2    | Usage error (invalid arguments) |
-| 3    | Authentication error            |
-| 4    | Input error (invalid values)    |
-| 5    | API / network error             |
+| Code | Meaning                            |
+| ---- | ---------------------------------- |
+| 0    | Success                            |
+| 1    | Unknown error                      |
+| 2    | Usage error (invalid arguments)    |
+| 3    | Authentication or permission error |
+| 4    | Input error (invalid values)       |
+| 5    | API / network error                |
 
 API errors are printed to stderr with the API's message and, for invalid input, the location of each invalid value (e.g. `body.filters.0.op`).
 

@@ -106,7 +106,7 @@ For DuckDB table schemas, see [skills/apitally-cli/references/duckdb_tables.md](
 | 0    | Success                                                 |
 | 1    | General / unknown error                                 |
 | 2    | Usage error (invalid arguments, missing required flags) |
-| 3    | Authentication error (missing or invalid API key)       |
+| 3    | Authentication or permission error                      |
 | 4    | Input error (invalid argument values)                   |
 | 5    | API / network error                                     |
 
