@@ -216,9 +216,6 @@ pub fn fetch_pages<T: DeserializeOwned>(
 ) -> Result<()> {
     let mut total = 0;
     let mut next_token = None;
-    if let Some(message) = progress {
-        eprint!("0 {message}...");
-    }
     loop {
         let page_size = limit.map_or(PAGE_SIZE, |limit| PAGE_SIZE.min(limit - total));
         let mut page_query = query.to_vec();
