@@ -5,78 +5,42 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
-use crate::utils::{api_get, open_db};
+use crate::utils::{TableDefinition, ensure_table, fetch_pages, open_db, write_ndjson};
 
-#[derive(Deserialize)]
-struct EndpointsResponse {
-    data: Vec<EndpointItem>,
-}
+pub(crate) const ENDPOINTS_TABLE: TableDefinition = TableDefinition {
+    name: "endpoints",
+    create_sql: "CREATE TABLE endpoints (
+        app_id INTEGER NOT NULL,
+        method VARCHAR NOT NULL,
+        path VARCHAR NOT NULL,
+        summary VARCHAR,
+        description VARCHAR,
+        excluded BOOLEAN NOT NULL,
+        target_response_time_ms INTEGER,
+        expected_error_status_codes INTEGER[] NOT NULL,
+        UNIQUE (app_id, method, path)
+    )",
+    refetchable: true,
+};
 
 #[derive(Deserialize, Serialize)]
-struct EndpointItem {
-    id: i64,
+struct Endpoint {
     method: String,
     path: String,
+    summary: Option<String>,
+    description: Option<String>,
+    excluded: bool,
+    target_response_time_ms: Option<i64>,
+    expected_error_status_codes: Vec<i64>,
 }
 
-fn fetch_endpoints(
-    api_key: &str,
-    api_base_url: &str,
-    app_id: i64,
-    method: Option<&str>,
-    path: Option<&str>,
-) -> Result<Vec<EndpointItem>> {
-    let url = format!("{api_base_url}/v1/apps/{app_id}/endpoints");
-    let mut query: Vec<(&str, &str)> = Vec::new();
-    if let Some(m) = method {
-        query.push(("method", m));
-    }
-    if let Some(p) = path {
-        query.push(("path", p));
-    }
-    let mut response = api_get(&url, api_key, &query)?;
-    let endpoints: EndpointsResponse = response.body_mut().read_json()?;
-    Ok(endpoints.data)
-}
-
-pub(crate) fn ensure_endpoints_table(conn: &duckdb::Connection) -> Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS endpoints (
-            app_id INTEGER NOT NULL,
-            endpoint_id INTEGER NOT NULL,
-            method TEXT NOT NULL,
-            path TEXT NOT NULL,
-            UNIQUE (app_id, endpoint_id)
-        )",
-    )?;
-    Ok(())
-}
-
-fn write_endpoints_to_db(
-    conn: &duckdb::Connection,
-    app_id: i64,
-    endpoints: &[EndpointItem],
-) -> Result<()> {
-    let mut stmt = conn.prepare(
-        "INSERT OR REPLACE INTO endpoints (
-            app_id, endpoint_id, method, path
-        ) VALUES (?, ?, ?, ?)",
-    )?;
-    for endpoint in endpoints {
-        stmt.execute(duckdb::params![
-            app_id,
-            endpoint.id,
-            endpoint.method,
-            endpoint.path,
-        ])?;
-    }
-    Ok(())
-}
-
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     app_id: i64,
-    method: Option<&str>,
-    path: Option<&str>,
+    envs: &[String],
+    methods: &[String],
+    paths: &[String],
+    limit: Option<u64>,
     db: Option<&Path>,
     api_key: Option<&str>,
     api_base_url: Option<&str>,
@@ -84,122 +48,156 @@ pub fn run(
 ) -> Result<()> {
     let api_key = resolve_api_key(api_key)?;
     let api_base_url = resolve_api_base_url(api_base_url);
-    let endpoints = fetch_endpoints(&api_key, &api_base_url, app_id, method, path)?;
+    let url = format!("{api_base_url}/v2/apps/{app_id}/endpoints");
+    let mut query: Vec<(&str, String)> = envs.iter().map(|v| ("env", v.clone())).collect();
+    query.extend(methods.iter().map(|v| ("method", v.clone())));
+    query.extend(paths.iter().map(|v| ("path", v.clone())));
 
-    if let Some(db_path) = db {
-        let conn = open_db(db_path)?;
-        ensure_endpoints_table(&conn)?;
-        write_endpoints_to_db(&conn, app_id, &endpoints)?;
-        eprintln!(
-            "{} endpoints written to table 'endpoints' in {}.\nDone.",
-            endpoints.len(),
-            db_path.display(),
-        );
-    } else {
-        for endpoint in &endpoints {
-            serde_json::to_writer(&mut writer, endpoint)?;
-            writeln!(writer)?;
+    let Some(db_path) = db else {
+        fetch_pages(&url, &api_key, &query, limit, |endpoints: Vec<Endpoint>| {
+            write_ndjson(&mut writer, &endpoints)
+        })?;
+        return Ok(());
+    };
+    let conn = open_db(db_path)?;
+    ensure_table(&conn, &ENDPOINTS_TABLE)?;
+    let mut stmt = conn.prepare(
+        "INSERT OR REPLACE INTO endpoints (
+            app_id, method, path, summary, description, excluded, target_response_time_ms,
+            expected_error_status_codes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS INTEGER[]))",
+    )?;
+    let total = fetch_pages(&url, &api_key, &query, limit, |endpoints: Vec<Endpoint>| {
+        for endpoint in endpoints {
+            stmt.execute(duckdb::params![
+                app_id,
+                endpoint.method,
+                endpoint.path,
+                endpoint.summary,
+                endpoint.description,
+                endpoint.excluded,
+                endpoint.target_response_time_ms,
+                serde_json::to_string(&endpoint.expected_error_status_codes)?,
+            ])?;
         }
-    }
-
+        Ok(())
+    })?;
+    eprintln!(
+        "{total} endpoints written to table 'endpoints' in {}.\nDone.",
+        db_path.display()
+    );
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use mockito::Matcher;
+
     use super::*;
-    use crate::utils::open_db;
-    use crate::utils::test_utils::{parse_ndjson, temp_db};
+    use crate::utils::test_utils::{parse_ndjson, query_is, temp_db};
 
-    fn sample_endpoints_json() -> &'static str {
-        r#"{
-            "data": [
-                {
-                    "id": 1,
-                    "method": "POST",
-                    "path": "/v1/users"
-                },
-                {
-                    "id": 2,
-                    "method": "GET",
-                    "path": "/v1/users/{user_id}"
-                }
-            ]
-        }"#
-    }
+    const ENDPOINTS_JSON: &str = r#"{"data": [
+        {"method": "GET", "path": "/books/{book_id}", "summary": "Get a book",
+         "description": "Returns the book.", "excluded": false, "target_response_time_ms": null,
+         "expected_error_status_codes": [404, 409]},
+        {"method": "POST", "path": "/orders", "summary": null, "description": null,
+         "excluded": true, "target_response_time_ms": 800, "expected_error_status_codes": []}
+    ], "next_token": null}"#;
 
-    fn mock_endpoints_endpoint(server: &mut mockito::Server, app_id: i64) -> mockito::Mock {
-        let path = format!("/v1/apps/{app_id}/endpoints");
+    fn mock_endpoints_endpoint(server: &mut mockito::Server) -> mockito::Mock {
         server
-            .mock("GET", path.as_str())
+            .mock("GET", "/v2/apps/1/endpoints")
+            .match_header("authorization", "Bearer test-key")
+            .match_query(Matcher::Any)
+            .match_request(query_is(&[
+                ("env", "prod"),
+                ("method", "GET"),
+                ("method", "POST"),
+                ("path", "/books*"),
+                ("path", "/orders"),
+                ("limit", "5"),
+            ]))
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(sample_endpoints_json())
+            .with_body(ENDPOINTS_JSON)
             .create()
     }
 
-    #[test]
-    fn test_run_ndjson() {
-        let mut server = mockito::Server::new();
-        let mock = mock_endpoints_endpoint(&mut server, 1);
-
+    fn run_endpoints(server: &mockito::Server, db: Option<&Path>) -> Vec<u8> {
         let mut buf = Vec::new();
         run(
             1,
-            None,
-            None,
-            None,
+            &["prod".to_owned()],
+            &["GET".to_owned(), "POST".to_owned()],
+            &["/books*".to_owned(), "/orders".to_owned()],
+            Some(5),
+            db,
             Some("test-key"),
             Some(&server.url()),
             &mut buf,
         )
         .unwrap();
-        mock.assert();
+        buf
+    }
 
-        let rows = parse_ndjson(&buf);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0]["method"], "POST");
-        assert_eq!(rows[0]["path"], "/v1/users");
-        assert_eq!(rows[1]["method"], "GET");
-        assert_eq!(rows[1]["path"], "/v1/users/{user_id}");
+    #[test]
+    fn test_run_ndjson() {
+        let mut server = mockito::Server::new();
+        let mock = mock_endpoints_endpoint(&mut server);
+        let rows = parse_ndjson(&run_endpoints(&server, None));
+        mock.assert();
+        let expected: serde_json::Value = serde_json::from_str(ENDPOINTS_JSON).unwrap();
+        assert_eq!(rows, expected["data"].as_array().unwrap().as_slice());
     }
 
     #[test]
     fn test_run_with_db() {
         let mut server = mockito::Server::new();
-        let mock = mock_endpoints_endpoint(&mut server, 1);
+        let mock = mock_endpoints_endpoint(&mut server).expect(2);
         let (_dir, db_path) = temp_db();
-
-        run(
-            1,
-            None,
-            None,
-            Some(&db_path),
-            Some("test-key"),
-            Some(&server.url()),
-            Vec::new(),
-        )
-        .unwrap();
+        run_endpoints(&server, Some(&db_path));
+        run_endpoints(&server, Some(&db_path));
         mock.assert();
 
         let conn = open_db(&db_path).unwrap();
-
-        let count: i64 = conn
-            .query_row(
-                "SELECT count(*) FROM endpoints WHERE app_id = 1",
-                [],
-                |row| row.get(0),
+        type EndpointRow = (String, Option<String>, bool, Option<i64>, String);
+        let rows: Vec<EndpointRow> = conn
+            .prepare(
+                "SELECT method || ' ' || path, summary, excluded, target_response_time_ms,
+                    expected_error_status_codes::VARCHAR
+                 FROM endpoints WHERE app_id = 1 ORDER BY path",
             )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(count, 2);
-
-        let method: String = conn
-            .query_row(
-                "SELECT method FROM endpoints WHERE endpoint_id = 1",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(method, "POST");
+        assert_eq!(
+            rows,
+            [
+                (
+                    "GET /books/{book_id}".to_owned(),
+                    Some("Get a book".to_owned()),
+                    false,
+                    None,
+                    "[404, 409]".to_owned()
+                ),
+                (
+                    "POST /orders".to_owned(),
+                    None,
+                    true,
+                    Some(800),
+                    "[]".to_owned()
+                ),
+            ]
+        );
     }
 }

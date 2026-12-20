@@ -22,7 +22,6 @@ duckdb = { git = "https://github.com/duckdb/duckdb-rs", tag = "v1.20001.0", feat
     "json",
     "appender-arrow",
 ] }
-iana-time-zone = "0.1"
 open = "5"
 regex = "1"
 serde = { version = "1", features = ["derive"] }

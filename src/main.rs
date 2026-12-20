@@ -1,13 +1,16 @@
+mod alerts;
+mod annotations;
 mod apps;
 mod auth;
+mod consumer_groups;
 mod consumers;
 mod endpoints;
 mod metrics;
 mod request_details;
 mod request_logs;
 mod reset_db;
+mod spans;
 mod sql;
-mod traces;
 mod utils;
 mod whoami;
 
@@ -42,6 +45,15 @@ struct ApiArgs {
     api_base_url: Option<String>,
 }
 
+#[derive(clap::Args)]
+struct DbArgs {
+    /// Store results in DuckDB instead of outputting NDJSON
+    ///
+    /// Defaults to ~/.apitally/data.duckdb if no path is given.
+    #[arg(long, num_args = 0..=1)]
+    db: Option<Option<PathBuf>>,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Authenticate with the Apitally API
@@ -58,23 +70,23 @@ enum Command {
 
     /// List apps in your team
     ///
-    /// Outputs newline-delimited JSON (one object per line).
-    /// With --db, inserts rows into the `apps` and `app_envs` tables instead.
+    /// Outputs newline-delimited JSON (one app per line, with its environments).
+    /// With --db, replaces matching rows in the `apps` and `app_envs` tables instead.
     Apps {
         #[command(flatten)]
         api: ApiArgs,
 
-        /// Store results in DuckDB instead of outputting NDJSON
-        ///
-        /// Defaults to ~/.apitally/data.duckdb if no path is given.
-        #[arg(long, num_args = 0..=1)]
-        db: Option<Option<PathBuf>>,
+        #[command(flatten)]
+        db: DbArgs,
     },
 
-    /// List consumers for an app
+    /// List consumers of an app, newest first
     ///
     /// Outputs newline-delimited JSON (one object per line).
-    /// With --db, inserts rows into the `consumers` table instead.
+    /// With --db, replaces matching rows in the `consumers` table instead.
+    ///
+    /// Text filters are case-insensitive, and * is a wildcard for any characters.
+    /// Repeat a filter to match any of its values.
     Consumers {
         #[command(flatten)]
         api: ApiArgs,
@@ -82,21 +94,63 @@ enum Command {
         /// App ID
         app_id: i64,
 
-        /// Filter to consumers that have made requests since this datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
+        /// Only consumers with this ID
+        #[arg(long)]
+        id: Vec<i64>,
+
+        /// Only consumers with this identifier
+        #[arg(long)]
+        identifier: Vec<String>,
+
+        /// Only consumers with this name
+        #[arg(long)]
+        name: Vec<String>,
+
+        /// Only consumers in the consumer group with this name
+        #[arg(long)]
+        group: Vec<String>,
+
+        /// Only consumers who made a request since this datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
         #[arg(long)]
         requests_since: Option<String>,
 
-        /// Store results in DuckDB instead of outputting NDJSON
-        ///
-        /// Defaults to ~/.apitally/data.duckdb if no path is given.
-        #[arg(long, num_args = 0..=1)]
-        db: Option<Option<PathBuf>>,
+        /// Maximum number of consumers to return (default: all)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+
+        #[command(flatten)]
+        db: DbArgs,
     },
 
-    /// List endpoints for an app
+    /// List consumer groups of an app, ordered by name
+    ///
+    /// Outputs newline-delimited JSON (one object per line). `consumers` is the
+    /// number of consumers in the group. Groups without consumers are left out.
+    /// With --db, replaces matching rows in the `consumer_groups` table instead.
+    ConsumerGroups {
+        #[command(flatten)]
+        api: ApiArgs,
+
+        /// App ID
+        app_id: i64,
+
+        /// Only consumer groups with this name (case-insensitive, * is a wildcard; repeat to match any)
+        #[arg(long)]
+        name: Vec<String>,
+
+        /// Maximum number of consumer groups to return (default: all)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// List endpoints of an app, ordered by path, then method
     ///
     /// Outputs newline-delimited JSON (one object per line).
-    /// With --db, inserts rows into the `endpoints` table instead.
+    /// target_response_time_ms is null if the endpoint uses the app's target.
+    /// With --db, replaces matching rows in the `endpoints` table instead.
     Endpoints {
         #[command(flatten)]
         api: ApiArgs,
@@ -104,25 +158,107 @@ enum Command {
         /// App ID
         app_id: i64,
 
-        /// Filter to HTTP method(s), comma-separated
+        /// Only endpoints that exist in this environment (repeat to match any)
         #[arg(long)]
-        method: Option<String>,
+        env: Vec<String>,
 
-        /// Filter to path pattern, supports wildcards (*)
+        /// Only endpoints with this HTTP method (repeat or comma-separate to match any)
+        #[arg(long, value_delimiter = ',')]
+        method: Vec<String>,
+
+        /// Only endpoints with this path (case-insensitive, * is a wildcard; repeat to match any)
         #[arg(long)]
-        path: Option<String>,
+        path: Vec<String>,
 
-        /// Store results in DuckDB instead of outputting NDJSON
-        ///
-        /// Defaults to ~/.apitally/data.duckdb if no path is given.
-        #[arg(long, num_args = 0..=1)]
-        db: Option<Option<PathBuf>>,
+        /// Maximum number of endpoints to return (default: all)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// List annotations of an app, newest first
+    ///
+    /// Annotations mark events such as releases at a point in time. env is null
+    /// for annotations that apply to all environments.
+    ///
+    /// Outputs newline-delimited JSON (one object per line).
+    /// With --db, replaces matching rows in the `annotations` table instead.
+    Annotations {
+        #[command(flatten)]
+        api: ApiArgs,
+
+        /// App ID
+        app_id: i64,
+
+        /// Only annotations of this environment, and annotations for all environments (repeat to match any)
+        #[arg(long)]
+        env: Vec<String>,
+
+        /// Only annotations at or after this datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
+        #[arg(long)]
+        since: Option<String>,
+
+        /// Only annotations before this datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
+        #[arg(long)]
+        until: Option<String>,
+
+        /// Maximum number of annotations to return (default: all)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
+    /// List alerts of an app, newest first
+    ///
+    /// Alerts are triggered by alert rules (type custom, with alert_rule_id), liveness
+    /// checks (liveness_check_failed) and health checks (health_check_failed).
+    /// resolved_at is null while an alert is ongoing.
+    ///
+    /// Outputs newline-delimited JSON (one object per line).
+    /// With --db, replaces matching rows in the `alerts` table instead.
+    Alerts {
+        #[command(flatten)]
+        api: ApiArgs,
+
+        /// App ID
+        app_id: i64,
+
+        /// Only alerts of this environment (repeat to match any)
+        #[arg(long)]
+        env: Vec<String>,
+
+        /// Only alerts of the alert rule with this ID (repeat to match any)
+        #[arg(long)]
+        alert_rule_id: Vec<i64>,
+
+        /// Only alerts triggered at or after this datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
+        #[arg(long)]
+        since: Option<String>,
+
+        /// Only alerts triggered before this datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
+        #[arg(long)]
+        until: Option<String>,
+
+        /// Maximum number of alerts to return (default: all)
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+
+        #[command(flatten)]
+        db: DbArgs,
     },
 
     /// Retrieve aggregated metrics for an app
     ///
     /// Outputs newline-delimited JSON (one object per line).
-    /// With --db, inserts rows into the `metrics` table instead.
+    /// With --db, inserts rows into the `metrics` table instead. Stored rows of the
+    /// app whose periods fall entirely within the time range of the new rows are
+    /// replaced, even for a limited or filtered query. An empty result keeps them.
+    ///
+    /// Datetimes without a timezone are UTC.
     Metrics {
         #[command(flatten)]
         api: ApiArgs,
@@ -131,6 +267,8 @@ enum Command {
         app_id: i64,
 
         /// Since datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
+        ///
+        /// With CPU or memory metrics, or an interval shorter than PT30M, at most 31 days ago.
         #[arg(long)]
         since: String,
 
@@ -140,9 +278,17 @@ enum Command {
 
         /// JSON array or comma-separated list of metric names to include
         ///
-        /// Available metrics: requests, requests_per_minute, consumers, bytes_received, bytes_sent, client_errors, server_errors,
-        /// error_rate, response_time_p50, response_time_p75, response_time_p90, response_time_p95, response_time_p99,
-        /// apdex_score.
+        /// Request metrics: requests, requests_per_minute, consumers, bytes_received,
+        /// bytes_sent, request_size_avg, response_size_avg, client_errors, server_errors,
+        /// error_rate, response_time_p50, response_time_p75, response_time_p90,
+        /// response_time_p95, response_time_p99, apdex_satisfied, apdex_tolerated,
+        /// apdex_frustrated, apdex_score.
+        ///
+        /// CPU and memory metrics: cpu_percent_avg, cpu_percent_min, cpu_percent_max,
+        /// memory_rss_mb_avg, memory_rss_mb_min, memory_rss_mb_max. They can be combined
+        /// with request metrics, but then env is the only field to group by and filter on.
+        ///
+        /// client_errors and error_rate leave out client errors marked as expected.
         #[arg(long)]
         metrics: String,
 
@@ -157,7 +303,7 @@ enum Command {
         /// JSON array or comma-separated list of field names to group by (in addition to time interval)
         ///
         /// Available fields: env, consumer_id, consumer_identifier, consumer_name,
-        /// consumer_group, method, path, status_code.
+        /// consumer_group, method, path, status_code, expected_error.
         #[arg(long)]
         group_by: Option<String>,
 
@@ -167,6 +313,7 @@ enum Command {
         ///   env, method, path, consumer_identifier, consumer_name, consumer_group: eq, neq, in, not_in, like, not_like, ilike, not_ilike, contains, not_contains
         ///   status_code: eq, neq, gt, gte, lt, lte, in, not_in
         ///   consumer_id: eq, neq, in, not_in
+        ///   expected_error: eq, neq, in, not_in (true or false)
         ///
         /// The consumer fields also accept is_null and is_not_null.
         ///
@@ -182,23 +329,38 @@ enum Command {
         #[arg(long, verbatim_doc_comment)]
         filters: Option<String>,
 
-        /// Timezone for intervals and to interpret since/until if not tz-aware
+        /// IANA timezone in which intervals begin and end (default: UTC)
         ///
-        /// Defaults to system timezone. Example: America/New_York.
+        /// Example: America/New_York. Only affects interval boundaries.
         #[arg(long)]
         timezone: Option<String>,
 
-        /// Store results in DuckDB instead of outputting NDJSON
+        /// Metric to sort rows by, one of --metrics
         ///
-        /// Defaults to ~/.apitally/data.duckdb if no path is given.
-        #[arg(long, num_args = 0..=1)]
-        db: Option<Option<PathBuf>>,
+        /// Without --interval, rows are sorted by the first metric by default,
+        /// ascending for apdex_score and descending otherwise. Can't be combined
+        /// with --interval, where rows are ordered by time.
+        #[arg(long)]
+        sort_by: Option<String>,
+
+        /// Sort direction (default: asc for apdex_score, desc otherwise)
+        ///
+        /// Without --sort-by, sorts by the first metric. Can't be combined with --interval.
+        #[arg(long, value_parser = ["asc", "desc"])]
+        sort_direction: Option<String>,
+
+        /// Maximum number of rows to return, applied after sorting
+        #[arg(long)]
+        limit: Option<i64>,
+
+        #[command(flatten)]
+        db: DbArgs,
     },
 
-    /// Retrieve request log data for an app
+    /// Retrieve request log data for an app, newest first
     ///
     /// Outputs newline-delimited JSON (one object per line).
-    /// With --db, inserts rows into the `request_logs` table instead.
+    /// With --db, replaces matching rows in the `request_logs` table instead.
     RequestLogs {
         #[command(flatten)]
         api: ApiArgs,
@@ -209,6 +371,7 @@ enum Command {
         /// Since datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
         ///
         /// Required unless filters contain a request_uuid eq/in lookup.
+        /// Datetimes without a timezone are UTC.
         #[arg(long)]
         since: Option<String>,
 
@@ -226,7 +389,8 @@ enum Command {
         /// custom_attributes, exception_type, exception_message, exception_stacktrace,
         /// sentry_event_id, trace_id.
         ///
-        /// Always included: timestamp, request_uuid, method, url, trace_id.
+        /// Replaces the defaults. Always included: timestamp, request_uuid, method,
+        /// url, trace_id and the --sort-by field.
         ///
         /// Defaults to timestamp, request_uuid, trace_id, env, method, path, url,
         /// consumer_identifier, request_size_bytes, status_code, response_time_ms,
@@ -277,6 +441,7 @@ enum Command {
         /// Examples:
         ///   [{"field":"status_code","op":"gte","value":400}]
         ///   [{"field":"consumer_identifier","op":"eq","value":"user@example.com"}]
+        ///   [{"field":"request_uuid","op":"eq","value":"6aa45b84-35a3-4fb9-b5ae-30f514babdcd"}]
         ///   [{"field":"request_headers","key":"content-type","op":"eq","value":"application/json"}]
         ///   [{"field":"custom_attributes","key":"tenant.id","op":"eq","value":"acme"}]
         ///   [{"field":"response_body_json","key":"$.error.code","op":"eq","value":"invalid_token"}]
@@ -291,8 +456,8 @@ enum Command {
         #[arg(long)]
         sort_by: Option<String>,
 
-        /// Sort direction, asc or desc (default: asc)
-        #[arg(long)]
+        /// Sort direction (default: desc)
+        #[arg(long, value_parser = ["asc", "desc"])]
         sort_direction: Option<String>,
 
         /// Approximate sample size (integer) or sample rate (float > 0 and <= 0.5)
@@ -303,33 +468,31 @@ enum Command {
         #[arg(long)]
         sample: Option<String>,
 
-        /// Maximum number of rows to return
+        /// Maximum number of rows to return (1 to 1000000; default 1000000)
         ///
         /// Applied after sorting. Without --sort-by or --sort-direction, these are
-        /// the oldest rows in the time range.
+        /// the newest rows in the time range.
         #[arg(long)]
         limit: Option<i64>,
 
-        /// Store results in DuckDB instead of outputting NDJSON
-        ///
-        /// Defaults to ~/.apitally/data.duckdb if no path is given.
-        #[arg(long, num_args = 0..=1)]
-        db: Option<Option<PathBuf>>,
+        #[command(flatten)]
+        db: DbArgs,
     },
 
-    /// Retrieve trace spans for an app
+    /// Retrieve trace spans for an app, newest first
     ///
     /// Outputs newline-delimited JSON (one span per line), ordered by start time
-    /// ascending unless --sort-by or --sort-direction is given. Filters select
-    /// spans, not complete traces.
-    /// Sampling, limits and time bounds can leave traces incomplete. Matching
-    /// request logs need not exist. To expand a discovered trace, fetch its trace ID
-    /// without discovery filters, sampling or unnecessary time bounds.
+    /// descending unless --sort-by or --sort-direction is given. Use
+    /// --sort-direction asc to read a trace in order. Filters select individual
+    /// spans, not complete traces. Sampling, limits and time bounds can leave
+    /// traces incomplete. Matching request logs need not exist. To expand a
+    /// discovered trace, fetch its trace ID without discovery filters, sampling or
+    /// unnecessary time bounds.
     ///
-    /// With --db, replaces matching rows in the shared `spans` table. Omitted
-    /// fields become null, including when request-details later writes a span.
-    /// Join request_logs by app_id and trace_id.
-    Traces {
+    /// With --db, replaces matching rows in the `spans` table instead. Omitted
+    /// fields become null. Join request_logs by app_id and trace_id.
+    #[command(alias = "traces")]
+    Spans {
         #[command(flatten)]
         api: ApiArgs,
 
@@ -338,35 +501,33 @@ enum Command {
 
         /// Since datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
         ///
-        /// Inclusive span start-time bound. Required unless filters contain a
-        /// nonempty trace_id eq/in lookup. Omitted lookup bounds stay unbounded.
-        /// Datetimes without a timezone are UTC. Must precede --until if supplied.
-        /// The API validates this requirement (input errors exit with code 4).
+        /// Inclusive span start time bound. Required unless filters contain a
+        /// trace_id eq/in lookup. Datetimes without a timezone are UTC.
         #[arg(long)]
         since: Option<String>,
 
         /// Until datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
         ///
-        /// Exclusive span start-time bound. Defaults to now for discovery, but
-        /// remains unbounded for a trace_id eq/in lookup, even with --since.
+        /// Exclusive span start time bound. Defaults to now, except for a trace_id
+        /// eq/in lookup without --since, which stays unbounded.
         #[arg(long)]
         until: Option<String>,
 
         /// JSON array or comma-separated list of field names to include
         ///
-        /// Replaces defaults. Always included: trace_id, span_id, start_time_ns.
-        /// An empty JSON array selects only these required fields.
+        /// Replaces the defaults. Always included: trace_id, span_id, start_time and
+        /// the --sort-by field. An empty JSON array selects only these fields.
         ///
         /// Default fields:
         ///   trace_id: 32-character hex ID
         ///   span_id: 16-character hex ID
         ///   parent_span_id: 16-character hex ID, or null for no parent
-        ///   env: environment name, or null
+        ///   env: environment name
         ///   name: span operation name
         ///   kind: UNSPECIFIED, INTERNAL, SERVER, CLIENT, PRODUCER, CONSUMER
         ///   status: UNSET, OK, ERROR
-        ///   start_time_ns: int64 Unix epoch nanoseconds
-        ///   end_time_ns: int64 Unix epoch nanoseconds
+        ///   start_time: ISO 8601 UTC timestamp with nanosecond precision
+        ///   end_time: ISO 8601 UTC timestamp with nanosecond precision
         ///   duration_ns: int64 nanoseconds (1000000 ns = 1 ms)
         ///
         /// Opt-in fields:
@@ -376,7 +537,8 @@ enum Command {
         ///   scope_version: instrumentation scope version, or null
         ///
         /// Selected empty attributes/events are {} and [], not null. Output IDs
-        /// are lowercase hex. Database event timestamps represent UTC.
+        /// are lowercase hex. In the database, start_time and end_time are
+        /// TIMESTAMP_NS values in UTC, without a timezone.
         #[arg(long, verbatim_doc_comment)]
         fields: Option<String>,
 
@@ -384,11 +546,12 @@ enum Command {
         ///
         /// Operators by field type:
         ///   string (env, name, scope_name, scope_version): eq, neq, in, not_in, like, not_like, ilike, not_ilike, contains, not_contains
-        ///   int (start_time_ns, end_time_ns, duration_ns): eq, neq, gt, gte, lt, lte, in, not_in
+        ///   datetime (start_time, end_time): eq, neq, gt, gte, lt, lte (ISO 8601 timestamps)
+        ///   int (duration_ns): eq, neq, gt, gte, lt, lte, in, not_in
         ///   enum (kind, status), ID (trace_id, span_id, parent_span_id): eq, neq, in, not_in
         ///   attributes, events: operators of the attribute value's type, exists, not_exists, is_null, is_not_null
         ///
-        /// parent_span_id, env, scope_name and scope_version also accept is_null and
+        /// parent_span_id, scope_name and scope_version also accept is_null and
         /// is_not_null. attributes and events require "key" (the case-sensitive
         /// attribute name).
         ///
@@ -413,19 +576,20 @@ enum Command {
         /// Examples:
         ///   [{"field":"trace_id","op":"eq","value":"0123456789abcdef0123456789abcdef"}]
         ///   [{"field":"duration_ns","op":"gte","value":100000000}]
+        ///   [{"field":"start_time","op":"gte","value":"2026-01-01T00:00:00.000000001Z"}]
         ///   [{"field":"attributes","key":"db.system","op":"eq","value":"postgresql"}]
         ///   [{"field":"events","key":"exception.type","op":"exists"}]
         #[arg(long, verbatim_doc_comment)]
         filters: Option<String>,
 
-        /// Field to sort by (default: start_time_ns)
+        /// Field to sort by (default: start_time)
         ///
-        /// Available fields: start_time_ns, end_time_ns, duration_ns.
+        /// Available fields: start_time, end_time, duration_ns.
         #[arg(long)]
         sort_by: Option<String>,
 
-        /// Sort direction, asc or desc (default: asc)
-        #[arg(long)]
+        /// Sort direction (default: desc)
+        #[arg(long, value_parser = ["asc", "desc"])]
         sort_direction: Option<String>,
 
         /// Approximate sample size (integer) or sample rate (float > 0 and <= 0.5)
@@ -438,30 +602,20 @@ enum Command {
         /// Maximum number of spans to return (1 to 1000000; default 1000000)
         ///
         /// Applied after sorting. Without --sort-by or --sort-direction, these are
-        /// the oldest spans in the time range. There is no pagination or
-        /// continuation token.
+        /// the newest spans in the time range.
         #[arg(long)]
         limit: Option<i64>,
 
-        /// Store results in DuckDB instead of outputting NDJSON
-        ///
-        /// Defaults to ~/.apitally/data.duckdb if no path is given. Both traces
-        /// and request-details replace matching (app_id, trace_id, span_id) rows
-        /// in spans, clearing omitted fields. Other rows remain. Legacy schemas
-        /// require explicit reset/refetch or a new file; reset-db clears ALL tables.
-        #[arg(long, num_args = 0..=1)]
-        db: Option<Option<PathBuf>>,
+        #[command(flatten)]
+        db: DbArgs,
     },
 
     /// Get details for a specific request
     ///
-    /// Outputs a JSON object with full request details including headers, body,
-    /// application logs, and spans. Application logs and spans are only returned
-    /// if their timestamps are within 1 hour of the request's timestamp.
-    /// With --db, upserts the request into `request_logs`, inserts application
-    /// logs, and replaces matching (app_id, trace_id, span_id) rows in `spans`.
-    /// Span fields absent from this response (env, events, scope_name and
-    /// scope_version) become null, including values fetched by traces earlier.
+    /// Outputs a JSON object with all fields of the request, including headers,
+    /// bodies, exception, consumer and custom attributes, the application logs
+    /// written while handling it and the spans of its trace (oldest first, at
+    /// most 1,000). Use spans with a trace_id filter for all spans of a trace.
     RequestDetails {
         #[command(flatten)]
         api: ApiArgs,
@@ -471,18 +625,12 @@ enum Command {
 
         /// Request UUID
         request_uuid: String,
-
-        /// Store results in DuckDB instead of outputting JSON
-        ///
-        /// Defaults to ~/.apitally/data.duckdb if no path is given.
-        #[arg(long, num_args = 0..=1)]
-        db: Option<Option<PathBuf>>,
     },
 
     /// Run a SQL query against local DuckDB
     ///
-    /// Available tables: apps, app_envs, consumers, endpoints, metrics,
-    /// request_logs, application_logs, spans.
+    /// Available tables: apps, app_envs, consumers, consumer_groups, endpoints,
+    /// annotations, alerts, metrics, request_logs, spans.
     Sql {
         /// SQL query to execute (reads from stdin if omitted)
         query: Option<String>,
@@ -526,56 +674,115 @@ fn exit_code(err: &anyhow::Error) -> i32 {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    let stdout = std::io::stdout().lock();
     match cli.command {
         Command::Auth { api } => auth::run(api.api_key, api.api_base_url, &auth::auth_file_path()?),
-        Command::Whoami { api } => whoami::run(
+        Command::Whoami { api } => {
+            whoami::run(api.api_key.as_deref(), api.api_base_url.as_deref(), stdout)
+        }
+        Command::Apps { api, db } => apps::run(
+            utils::resolve_db(db.db)?.as_deref(),
             api.api_key.as_deref(),
             api.api_base_url.as_deref(),
-            std::io::stdout().lock(),
+            stdout,
         ),
-        Command::Apps { api, db } => {
-            let db = utils::resolve_db(db)?;
-            apps::run(
-                db.as_deref(),
-                api.api_key.as_deref(),
-                api.api_base_url.as_deref(),
-                std::io::stdout().lock(),
-            )
-        }
         Command::Consumers {
             api,
             app_id,
+            id,
+            identifier,
+            name,
+            group,
             requests_since,
+            limit,
             db,
-        } => {
-            let db = utils::resolve_db(db)?;
-            consumers::run(
-                app_id,
-                requests_since.as_deref(),
-                db.as_deref(),
-                api.api_key.as_deref(),
-                api.api_base_url.as_deref(),
-                std::io::stdout().lock(),
-            )
-        }
+        } => consumers::run(
+            app_id,
+            &id,
+            &identifier,
+            &name,
+            &group,
+            requests_since.as_deref(),
+            limit,
+            utils::resolve_db(db.db)?.as_deref(),
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
+        Command::ConsumerGroups {
+            api,
+            app_id,
+            name,
+            limit,
+            db,
+        } => consumer_groups::run(
+            app_id,
+            &name,
+            limit,
+            utils::resolve_db(db.db)?.as_deref(),
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
         Command::Endpoints {
             api,
             app_id,
+            env,
             method,
             path,
+            limit,
             db,
-        } => {
-            let db = utils::resolve_db(db)?;
-            endpoints::run(
-                app_id,
-                method.as_deref(),
-                path.as_deref(),
-                db.as_deref(),
-                api.api_key.as_deref(),
-                api.api_base_url.as_deref(),
-                std::io::stdout().lock(),
-            )
-        }
+        } => endpoints::run(
+            app_id,
+            &env,
+            &method,
+            &path,
+            limit,
+            utils::resolve_db(db.db)?.as_deref(),
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
+        Command::Annotations {
+            api,
+            app_id,
+            env,
+            since,
+            until,
+            limit,
+            db,
+        } => annotations::run(
+            app_id,
+            &env,
+            since.as_deref(),
+            until.as_deref(),
+            limit,
+            utils::resolve_db(db.db)?.as_deref(),
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
+        Command::Alerts {
+            api,
+            app_id,
+            env,
+            alert_rule_id,
+            since,
+            until,
+            limit,
+            db,
+        } => alerts::run(
+            app_id,
+            &env,
+            &alert_rule_id,
+            since.as_deref(),
+            until.as_deref(),
+            limit,
+            utils::resolve_db(db.db)?.as_deref(),
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
         Command::Metrics {
             api,
             app_id,
@@ -586,24 +793,27 @@ fn run(cli: Cli) -> Result<()> {
             group_by,
             filters,
             timezone,
+            sort_by,
+            sort_direction,
+            limit,
             db,
-        } => {
-            let db = utils::resolve_db(db)?;
-            metrics::run(
-                app_id,
-                &since,
-                until.as_deref(),
-                &metrics,
-                interval.as_deref(),
-                group_by.as_deref(),
-                filters.as_deref(),
-                timezone.as_deref(),
-                db.as_deref(),
-                api.api_key.as_deref(),
-                api.api_base_url.as_deref(),
-                std::io::stdout().lock(),
-            )
-        }
+        } => metrics::run(
+            app_id,
+            &since,
+            until.as_deref(),
+            &metrics,
+            interval.as_deref(),
+            group_by.as_deref(),
+            filters.as_deref(),
+            timezone.as_deref(),
+            sort_by.as_deref(),
+            sort_direction.as_deref(),
+            limit,
+            utils::resolve_db(db.db)?.as_deref(),
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
         Command::RequestLogs {
             api,
             app_id,
@@ -616,25 +826,22 @@ fn run(cli: Cli) -> Result<()> {
             sample,
             limit,
             db,
-        } => {
-            let db = utils::resolve_db(db)?;
-            request_logs::run(
-                app_id,
-                since.as_deref(),
-                until.as_deref(),
-                fields.as_deref(),
-                filters.as_deref(),
-                sort_by.as_deref(),
-                sort_direction.as_deref(),
-                sample.as_deref(),
-                limit,
-                db.as_deref(),
-                api.api_key.as_deref(),
-                api.api_base_url.as_deref(),
-                std::io::stdout().lock(),
-            )
-        }
-        Command::Traces {
+        } => request_logs::run(
+            app_id,
+            since.as_deref(),
+            until.as_deref(),
+            fields.as_deref(),
+            filters.as_deref(),
+            sort_by.as_deref(),
+            sort_direction.as_deref(),
+            sample.as_deref(),
+            limit,
+            utils::resolve_db(db.db)?.as_deref(),
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
+        Command::Spans {
             api,
             app_id,
             since,
@@ -646,40 +853,32 @@ fn run(cli: Cli) -> Result<()> {
             sample,
             limit,
             db,
-        } => {
-            let db = utils::resolve_db(db)?;
-            traces::run(
-                app_id,
-                since.as_deref(),
-                until.as_deref(),
-                fields.as_deref(),
-                filters.as_deref(),
-                sort_by.as_deref(),
-                sort_direction.as_deref(),
-                sample.as_deref(),
-                limit,
-                db.as_deref(),
-                api.api_key.as_deref(),
-                api.api_base_url.as_deref(),
-                std::io::stdout().lock(),
-            )
-        }
+        } => spans::run(
+            app_id,
+            since.as_deref(),
+            until.as_deref(),
+            fields.as_deref(),
+            filters.as_deref(),
+            sort_by.as_deref(),
+            sort_direction.as_deref(),
+            sample.as_deref(),
+            limit,
+            utils::resolve_db(db.db)?.as_deref(),
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
         Command::RequestDetails {
             api,
             app_id,
             request_uuid,
-            db,
-        } => {
-            let db = utils::resolve_db(db)?;
-            request_details::run(
-                app_id,
-                &request_uuid,
-                db.as_deref(),
-                api.api_key.as_deref(),
-                api.api_base_url.as_deref(),
-                std::io::stdout().lock(),
-            )
-        }
+        } => request_details::run(
+            app_id,
+            &request_uuid,
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
         Command::Sql { query, db } => {
             let db = db.map_or_else(utils::default_db_path, Ok)?;
             let query = match query {
@@ -690,7 +889,7 @@ fn run(cli: Cli) -> Result<()> {
                     buf
                 }
             };
-            sql::run(&query, &db, std::io::stdout().lock())
+            sql::run(&query, &db, stdout)
         }
         Command::ResetDb { db } => {
             let db = db.map_or_else(utils::default_db_path, Ok)?;
@@ -701,6 +900,8 @@ fn run(cli: Cli) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use clap::CommandFactory;
+
     use super::*;
 
     #[test]
@@ -717,16 +918,38 @@ mod tests {
     #[test]
     fn test_cli_parsing() {
         // Missing required args should fail
-        assert!(Cli::try_parse_from(["apitally"]).is_err()); // missing command
-        assert!(Cli::try_parse_from(["apitally", "consumers"]).is_err()); // missing app_id
-        assert!(Cli::try_parse_from(["apitally", "endpoints"]).is_err()); // missing app_id
-        assert!(Cli::try_parse_from(["apitally", "metrics", "42"]).is_err()); // missing --since and --metrics
-        assert!(
-            Cli::try_parse_from(["apitally", "metrics", "42", "--since", "2025-01-01"]).is_err()
-        ); // missing --metrics
-        assert!(Cli::try_parse_from(["apitally", "request-details", "42"]).is_err()); // missing request_uuid
-        assert!(Cli::try_parse_from(["apitally", "traces"]).is_err()); // missing app_id
-        assert!(Cli::try_parse_from(["apitally", "sql", "SELECT 1", "--db"]).is_err()); // missing db path
+        for args in [
+            &["apitally"][..],
+            &["apitally", "consumers"],
+            &["apitally", "consumer-groups"],
+            &["apitally", "endpoints"],
+            &["apitally", "annotations"],
+            &["apitally", "alerts"],
+            &["apitally", "metrics", "42"],
+            &["apitally", "metrics", "42", "--since", "2025-01-01"],
+            &["apitally", "request-details", "42"],
+            &["apitally", "spans"],
+            &["apitally", "sql", "SELECT 1", "--db"],
+            // Invalid values
+            &["apitally", "consumers", "42", "--limit", "0"],
+            &["apitally", "request-logs", "42", "--sort-direction", "up"],
+            &["apitally", "spans", "42", "--sort-direction", "ASC"],
+            &[
+                "apitally",
+                "metrics",
+                "42",
+                "--since",
+                "7d",
+                "--metrics",
+                "requests",
+                "--sort-direction",
+                "down",
+            ],
+            // Removed options
+            &["apitally", "request-details", "42", "abc", "--db"],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
+        }
 
         // Valid subcommands should parse correctly
         assert!(matches!(
@@ -739,19 +962,56 @@ mod tests {
         ));
         assert!(matches!(
             Cli::try_parse_from(["apitally", "apps"]).unwrap().command,
-            Command::Apps { db: None, .. }
+            Command::Apps {
+                db: DbArgs { db: None },
+                ..
+            }
         ));
         assert!(matches!(
-            Cli::try_parse_from(["apitally", "consumers", "42"])
-                .unwrap()
-                .command,
-            Command::Consumers { app_id: 42, .. }
+            Cli::try_parse_from([
+                "apitally", "consumers", "42", "--id", "1", "--id", "2", "--name", "Doe, J*",
+                "--requests-since", "7d", "--limit", "10"
+            ])
+            .unwrap()
+            .command,
+            Command::Consumers { app_id: 42, ref id, ref name, limit: Some(10), .. }
+                if id == &[1, 2] && name == &["Doe, J*"]
         ));
         assert!(matches!(
-            Cli::try_parse_from(["apitally", "endpoints", "42"])
+            Cli::try_parse_from(["apitally", "consumer-groups", "42", "--name", "Pro"])
                 .unwrap()
                 .command,
-            Command::Endpoints { app_id: 42, .. }
+            Command::ConsumerGroups { app_id: 42, .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "apitally", "endpoints", "42", "--method", "GET,POST", "--method", "PUT",
+                "--path", "/a,b"
+            ])
+            .unwrap()
+            .command,
+            Command::Endpoints { app_id: 42, ref method, ref path, .. }
+                if method == &["GET", "POST", "PUT"] && path == &["/a,b"]
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "apitally",
+                "annotations",
+                "42",
+                "--env",
+                "prod",
+                "--since",
+                "30d"
+            ])
+            .unwrap()
+            .command,
+            Command::Annotations { app_id: 42, .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["apitally", "alerts", "42", "--alert-rule-id", "64"])
+                .unwrap()
+                .command,
+            Command::Alerts { app_id: 42, ref alert_rule_id, .. } if alert_rule_id == &[64]
         ));
         assert!(matches!(
             Cli::try_parse_from([
@@ -761,11 +1021,19 @@ mod tests {
                 "--since",
                 "2025-01-01",
                 "--metrics",
-                r#"["requests","error_rate"]"#
+                r#"["requests","error_rate"]"#,
+                "--sort-direction",
+                "asc",
+                "--limit",
+                "10"
             ])
             .unwrap()
             .command,
-            Command::Metrics { app_id: 42, .. }
+            Command::Metrics {
+                app_id: 42,
+                limit: Some(10),
+                ..
+            }
         ));
         assert!(matches!(
             Cli::try_parse_from(["apitally", "request-logs", "42", "--since", "2025-01-01"])
@@ -773,27 +1041,40 @@ mod tests {
                 .command,
             Command::RequestLogs { app_id: 42, .. }
         ));
-        assert!(matches!(
-            Cli::try_parse_from(["apitally", "traces", "42", "--since", "24h"])
+        // traces is a hidden alias of spans
+        for name in ["spans", "traces"] {
+            assert!(matches!(
+                Cli::try_parse_from([
+                    "apitally",
+                    name,
+                    "42",
+                    "--since",
+                    "24h",
+                    "--sort-direction",
+                    "asc"
+                ])
                 .unwrap()
                 .command,
-            Command::Traces {
-                app_id: 42,
-                since: Some(_),
-                ..
-            }
-        ));
+                Command::Spans {
+                    app_id: 42,
+                    since: Some(_),
+                    ..
+                }
+            ));
+        }
         assert!(matches!(
-            Cli::try_parse_from(["apitally", "traces", "42"])
+            Cli::try_parse_from(["apitally", "spans", "42"])
                 .unwrap()
                 .command,
-            Command::Traces {
+            Command::Spans {
                 app_id: 42,
                 since: None,
                 until: None,
                 ..
             }
         ));
+        let help = Cli::command().render_help().to_string();
+        assert!(help.contains("spans") && !help.contains("traces"), "{help}");
         assert!(matches!(
             Cli::try_parse_from([
                 "apitally",
@@ -839,7 +1120,10 @@ mod tests {
             Cli::try_parse_from(["apitally", "apps", "--db"])
                 .unwrap()
                 .command,
-            Command::Apps { db: Some(None), .. }
+            Command::Apps {
+                db: DbArgs { db: Some(None) },
+                ..
+            }
         ));
     }
 }

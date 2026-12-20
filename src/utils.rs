@@ -1,10 +1,18 @@
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use duckdb::arrow::datatypes::Schema;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use ureq::http::Response;
 use ureq::{Body, BodyReader};
+
+pub const NDJSON_MEDIA_TYPE: &str = "application/x-ndjson";
+pub const ARROW_MEDIA_TYPE: &str = "application/vnd.apache.arrow.stream";
+
+const PAGE_SIZE: u64 = 1000;
 
 #[derive(Debug)]
 pub enum CliError {
@@ -59,6 +67,98 @@ pub fn resolve_db(db: Option<Option<PathBuf>>) -> Result<Option<PathBuf>> {
 pub fn open_db(path: &Path) -> Result<duckdb::Connection> {
     duckdb::Connection::open(path)
         .with_context(|| format!("failed to open database {}", path.display()))
+}
+
+pub struct TableDefinition {
+    pub name: &'static str,
+    /// The `CREATE TABLE` statement, which is the only definition of the table's columns
+    pub create_sql: &'static str,
+    /// Whether the next fetch fully restores the table's data, so an incompatible table can be recreated
+    pub refetchable: bool,
+}
+
+/// Creates the table if it doesn't exist and adds missing columns. A table with other differences is
+/// recreated if it is refetchable, and otherwise an error.
+pub fn ensure_table(conn: &duckdb::Connection, table: &TableDefinition) -> Result<()> {
+    let existing = table_columns(conn, table.name)?;
+    if existing.is_empty() {
+        conn.execute_batch(table.create_sql)?;
+        return Ok(());
+    }
+    let expected_conn = duckdb::Connection::open_in_memory()?;
+    expected_conn.execute_batch(table.create_sql)?;
+    let expected = table_columns(&expected_conn, table.name)?;
+    if existing.iter().all(|column| expected.contains(column)) {
+        for (name, data_type) in expected.iter().filter(|column| !existing.contains(column)) {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {} ADD COLUMN {} {data_type}",
+                table.name,
+                quote_identifier(name)
+            ))?;
+        }
+        return Ok(());
+    }
+    if table.refetchable {
+        conn.execute_batch(&format!("DROP TABLE {}; {}", table.name, table.create_sql))?;
+        return Ok(());
+    }
+    Err(input_err(format!(
+        "the '{}' table in this database has a layout from an older version of the CLI.\n\n\
+         To keep its data, use a new database file with --db <new-path>.\n\
+         Or run `apitally reset-db --db <path>` and fetch the data again. A reset clears ALL tables, \
+         and data older than the retention period can no longer be fetched.",
+        table.name
+    )))
+}
+
+/// Returns the statement that inserts the columns of the Arrow schema, with the app ID, from `arrow(?)` into the
+/// staging table. Fails if `table` lacks one of the columns.
+pub fn staging_insert_sql(
+    conn: &duckdb::Connection,
+    table: &str,
+    staging_table: &str,
+    schema: &Schema,
+    app_id: i64,
+) -> Result<String> {
+    let table_columns = table_columns(conn, table)?;
+    let mut columns = Vec::new();
+    for field in schema.fields() {
+        if !table_columns.iter().any(|(name, _)| name == field.name()) {
+            return Err(input_err(format!(
+                "the API returned the column '{}', which the '{table}' table doesn't have",
+                field.name()
+            )));
+        }
+        columns.push(quote_identifier(field.name()));
+    }
+    let columns = columns.join(", ");
+    Ok(format!(
+        "INSERT INTO {staging_table} (app_id, {columns}) SELECT {app_id}, {columns} FROM arrow(?)"
+    ))
+}
+
+fn table_columns(conn: &duckdb::Connection, table: &str) -> Result<Vec<(String, String)>> {
+    let columns = conn
+        .prepare(
+            "SELECT column_name, data_type FROM information_schema.columns \
+             WHERE table_catalog = current_database() AND table_schema = 'main' AND table_name = ? \
+             ORDER BY ordinal_position",
+        )?
+        .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(columns)
+}
+
+fn quote_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+pub fn write_ndjson<T: Serialize>(mut writer: impl Write, rows: &[T]) -> Result<()> {
+    for row in rows {
+        serde_json::to_writer(&mut writer, row)?;
+        writeln!(writer)?;
+    }
+    Ok(())
 }
 
 /// If `s` is a compact duration string (`<digits><m|h|d|w>`, e.g. `24h` or `7d`) or a simple
@@ -125,10 +225,45 @@ pub fn parse_string_list(s: &str) -> Result<serde_json::Value> {
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
 const MAX_RETRIES: u32 = 2;
 
-pub fn api_get(url: &str, api_key: &str, query: &[(&str, &str)]) -> Result<Response<Body>> {
+#[derive(Deserialize)]
+struct Page<T> {
+    data: Vec<T>,
+    next_token: Option<String>,
+}
+
+/// Fetches the pages of a list until the last page or until `limit` rows, and passes each page to `handle_page`.
+/// Returns the number of rows.
+pub fn fetch_pages<T: DeserializeOwned>(
+    url: &str,
+    api_key: &str,
+    query: &[(&str, String)],
+    limit: Option<u64>,
+    mut handle_page: impl FnMut(Vec<T>) -> Result<()>,
+) -> Result<u64> {
+    let mut total = 0;
+    let mut next_token = None;
+    loop {
+        let page_size = limit.map_or(PAGE_SIZE, |limit| PAGE_SIZE.min(limit - total));
+        let mut page_query = query.to_vec();
+        page_query.push(("limit", page_size.to_string()));
+        if let Some(token) = next_token.take() {
+            page_query.push(("next_token", token));
+        }
+        let mut response = api_get(url, api_key, &page_query)?;
+        let page: Page<T> = response.body_mut().read_json()?;
+        total += page.data.len() as u64;
+        handle_page(page.data)?;
+        match page.next_token {
+            Some(token) if limit.is_none_or(|limit| total < limit) => next_token = Some(token),
+            _ => return Ok(total),
+        }
+    }
+}
+
+pub fn api_get(url: &str, api_key: &str, query: &[(&str, String)]) -> Result<Response<Body>> {
     send_with_retry(|| {
         let mut req = ureq::get(url)
-            .header("Api-Key", api_key)
+            .header("Authorization", format!("Bearer {api_key}"))
             .config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(5)))
@@ -141,10 +276,17 @@ pub fn api_get(url: &str, api_key: &str, query: &[(&str, &str)]) -> Result<Respo
     })
 }
 
-pub fn api_post(url: &str, api_key: &str, body: &serde_json::Value) -> Result<Response<Body>> {
+/// Sends a query and returns its result as a stream in the format of the `accept` media type.
+pub fn api_post(
+    url: &str,
+    api_key: &str,
+    accept: &str,
+    body: &serde_json::Value,
+) -> Result<Response<Body>> {
     send_with_retry(|| {
         ureq::post(url)
-            .header("Api-Key", api_key)
+            .header("Authorization", format!("Bearer {api_key}"))
+            .header("Accept", accept)
             .config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(5)))
@@ -211,11 +353,47 @@ fn send_with_retry(mut send: impl FnMut() -> Result<Response<Body>>) -> Result<R
     }
 }
 
+#[derive(Deserialize)]
+struct ErrorResponse {
+    error: ErrorBody,
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    message: String,
+    #[serde(default)]
+    details: Vec<ErrorDetail>,
+}
+
+#[derive(Deserialize)]
+struct ErrorDetail {
+    #[serde(default)]
+    location: Vec<serde_json::Value>,
+    message: String,
+}
+
 fn check_response(response: &mut Response<Body>) -> Result<()> {
     let status = response.status().as_u16();
     if status >= 400 {
         let body = response.body_mut().read_to_string().unwrap_or_default();
-        let msg = format!("API returned {status} status:\n{body}");
+        let msg = match serde_json::from_str::<ErrorResponse>(&body) {
+            Ok(ErrorResponse { error }) => {
+                let mut msg = format!("API returned {status} status: {}", error.message);
+                for detail in error.details {
+                    let location: Vec<String> = detail
+                        .location
+                        .iter()
+                        .map(|part| match part {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .collect();
+                    msg += &format!("\n  {}: {}", location.join("."), detail.message);
+                }
+                msg
+            }
+            Err(_) => format!("API returned {status} status:\n{body}"),
+        };
         return Err(match status {
             401 | 403 => auth_err(msg),
             400 | 404 | 422 => input_err(msg),
@@ -233,9 +411,13 @@ mod tests {
     use super::*;
 
     fn resp(status: u16) -> Response<Body> {
+        resp_with_body(status, "")
+    }
+
+    fn resp_with_body(status: u16, body: &str) -> Response<Body> {
         Response::builder()
             .status(status)
-            .body(Body::builder().data(""))
+            .body(Body::builder().data(body.to_owned()))
             .unwrap()
     }
 
@@ -333,6 +515,16 @@ mod tests {
             };
             assert_eq!(variant, expect_variant, "status {status}");
         }
+
+        let v2_error = r#"{"error":{"code":"validation_error","message":"Invalid request","details":[
+            {"location":["body","filters",0,"op"],"message":"Input should be 'eq'"}]}}"#;
+        let err = check_response(&mut resp_with_body(422, v2_error)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "API returned 422 status: Invalid request\n  body.filters.0.op: Input should be 'eq'"
+        );
+        let err = check_response(&mut resp_with_body(502, "Bad Gateway")).unwrap_err();
+        assert_eq!(err.to_string(), "API returned 502 status:\nBad Gateway");
     }
 
     #[test]
@@ -360,6 +552,56 @@ pub(crate) mod test_utils {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("test.db");
         (dir, db_path)
+    }
+
+    /// Returns a request matcher for a query with exactly these parameters, in any order
+    pub fn query_is(
+        expected: &[(&str, &str)],
+    ) -> impl Fn(&mockito::Request) -> bool + Send + Sync + 'static {
+        let mut expected: Vec<(String, String)> = expected
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        expected.sort();
+        move |request| {
+            let query = request
+                .path_and_query()
+                .split_once('?')
+                .map_or("", |(_, q)| q);
+            let mut pairs: Vec<(String, String)> = query
+                .split('&')
+                .filter(|pair| !pair.is_empty())
+                .map(|pair| {
+                    let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                    (percent_decode(key), percent_decode(value))
+                })
+                .collect();
+            pairs.sort();
+            pairs == expected
+        }
+    }
+
+    fn percent_decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut decoded = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'%' => {
+                    decoded.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                    i += 3;
+                }
+                b'+' => {
+                    decoded.push(b' ');
+                    i += 1;
+                }
+                byte => {
+                    decoded.push(byte);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8(decoded).unwrap()
     }
 
     pub fn parse_ndjson(buf: &[u8]) -> Vec<serde_json::Value> {
