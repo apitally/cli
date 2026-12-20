@@ -50,7 +50,7 @@ pub fn run(
     let api_base_url = resolve_api_base_url(api_base_url);
     let url = format!("{api_base_url}/v2/apps/{app_id}/endpoints");
     let mut query: Vec<(&str, String)> = envs.iter().map(|v| ("env", v.clone())).collect();
-    query.extend(methods.iter().map(|v| ("method", v.clone())));
+    query.extend(methods.iter().map(|v| ("method", v.trim().to_owned())));
     query.extend(paths.iter().map(|v| ("path", v.clone())));
 
     let Some(db_path) = db else {
@@ -128,7 +128,7 @@ mod tests {
         run(
             1,
             &["prod".to_owned()],
-            &["GET".to_owned(), "POST".to_owned()],
+            &["GET ".to_owned(), " POST".to_owned()],
             &["/books*".to_owned(), "/orders".to_owned()],
             Some(5),
             db,

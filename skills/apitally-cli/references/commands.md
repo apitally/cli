@@ -10,7 +10,7 @@ Datetime flags (e.g. `--since`, `--until`, `--requests-since`) accept ISO 8601 t
 
 `consumers`, `consumer-groups`, `endpoints`, `annotations` and `alerts` fetch every page of the list, 1,000 rows per request, unless `--limit` sets the maximum number of rows. The order is fixed: consumers, annotations and alerts are newest first, consumer groups are ordered by name, and endpoints by path, then method.
 
-Their filter flags can be repeated to match any of the values, such as `--env prod --env staging`. Text filters on names, identifiers and paths are case-insensitive, and `*` is a wildcard for any characters, such as `--path '/v1/users*'`. Values are passed as they are; only `--method` also accepts a comma-separated list (`--method GET,POST`).
+Their filter flags can be repeated to match any of the values, such as `--env prod --env staging`. Text filters on names, identifiers and paths are case-insensitive, and `*` is a wildcard for any characters, such as `--path '/v1/users*'`. Only `--method` also accepts a comma-separated list and trims whitespace around each method (`--method 'GET, POST'`).
 
 ## Filters
 
