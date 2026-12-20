@@ -9,7 +9,7 @@
 ```
 src/
   main.rs               Entry point, CLI argument parsing (clap), command dispatch
-  auth.rs               Authentication config (load/save/resolve) + auth command (device flow via /v1/cli-auth/*)
+  auth.rs               Authentication config (load/save/resolve) + auth command (device flow via /v2/cli-auth/*)
   whoami.rs             Whoami command (auth check, team info)
   apps.rs               Apps command (fetch, DB write to apps and app_envs)
   consumers.rs          Consumers command (paginated fetch, DB write)
@@ -47,7 +47,7 @@ skills/
 
 | Subcommand        | Data source                                             |
 | ----------------- | ------------------------------------------------------- |
-| `auth`            | `POST /v1/cli-auth/sessions`, `POST /v1/cli-auth/token` |
+| `auth`            | `POST /v2/cli-auth/sessions`, `POST /v2/cli-auth/token` |
 | `whoami`          | `GET /v2/team`                                          |
 | `apps`            | `GET /v2/apps`                                          |
 | `consumers`       | `GET /v2/apps/{app_id}/consumers`                       |
@@ -121,7 +121,7 @@ Exit code 2 comes from clap (usage errors). `check_response` in `utils.rs` centr
 
 ### HTTP conventions
 
-API requests use `api_get`/`api_post` helpers in `utils.rs`. The API key is sent as a Bearer token. The device login flow in `auth.rs` uses `/v1/cli-auth/*`, because API v2 has no login routes.
+API requests use `api_get`/`api_post` helpers in `utils.rs`. The API key is sent as a Bearer token.
 
 Query commands (`metrics`, `request-logs`, `spans`) must send an `Accept` header; without it the API returns a single page of JSON instead of a stream. They must also send explicit `fields`, `metrics` and `group_by`, because a database import fails on any column its table lacks.
 
