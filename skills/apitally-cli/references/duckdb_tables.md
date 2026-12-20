@@ -2,7 +2,9 @@
 
 Tables are created automatically when using the `--db` flag with `apps`, `consumers`, `consumer-groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request-logs` or `spans`. DuckDB uses a [PostgreSQL-compatible SQL dialect](https://duckdb.org/docs/stable/sql/dialect/overview).
 
-Each table has a key (the `UNIQUE` constraint). Refetched rows replace stored rows with the same key; other rows are kept. JSON outputs call IDs `id`; the tables name them after the object, such as `consumer_id` or `alert_id`.
+Each table has a key (the `UNIQUE` constraint). Refetched rows replace stored rows with the same key; other rows are kept. The exception is `metrics`, which replaces rows by time range rather than by key.
+
+JSON outputs call IDs `id`; the tables name them after the object, such as `consumer_id` or `alert_id`.
 
 Time columns are `TIMESTAMPTZ`, except `spans.start_time` and `spans.end_time`, which are `TIMESTAMP_NS` values in UTC without an offset.
 

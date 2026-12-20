@@ -2,7 +2,7 @@
 
 All commands except `sql` and `reset-db` accept `--api-key <key>` for authentication. API key resolution order: `--api-key` flag > `APITALLY_API_KEY` env var > `~/.apitally/auth.json`.
 
-Commands that accept a `--db` flag use `~/.apitally/data.duckdb` as the default database path if no other path is specified. If the database file doesn't exist, it will be created (except for the `sql` command). Each table has a key, and refetched rows replace stored rows with the same key (no duplicates are created). Stored rows of other apps, and rows outside a filtered result, are kept.
+Commands that accept a `--db` flag use `~/.apitally/data.duckdb` as the default database path if no other path is specified. If the database file doesn't exist, it will be created (except for the `sql` command). See [DuckDB tables](duckdb_tables.md) for table schemas and how refetched data replaces stored rows.
 
 Datetime flags (e.g. `--since`, `--until`, `--requests-since`) accept ISO 8601 timestamps, compact relative durations (e.g. `30m`, `24h`, `7d`, `2w`), or ISO 8601 durations with a single component (e.g. `P1M`, `P14D`, `PT30M`; a month is 30 days). Timestamps without an offset are UTC.
 
@@ -222,7 +222,7 @@ Fetch aggregated metrics for an app. Outputs NDJSON to stdout by default.
 - `--timezone`: IANA time zone in which intervals begin and end, e.g. `America/New_York` (default: UTC). It doesn't change how `--since` and `--until` are read
 - `--sort-by`: Metric to sort rows by; must be one of `--metrics`
 - `--sort-direction`: `asc` or `desc`. Without `--sort-by`, sorts by the first metric
-- `--limit`: Maximum number of rows, applied after sorting
+- `--limit`: Maximum number of rows, applied after sorting (default and maximum: 1,000,000)
 - `--db`: Write to the `metrics` table in DuckDB instead of outputting NDJSON to stdout
 
 **Order:** with `--interval`, rows are ordered by time, oldest first, and sort options are not allowed. Without `--interval`, rows are sorted by the first metric, ascending for `apdex_score` and descending for every other metric, unless the sort options say otherwise. Combine sort options with `--limit` for top lists, such as the 10 slowest endpoints.
@@ -231,33 +231,33 @@ Fetch aggregated metrics for an app. Outputs NDJSON to stdout by default.
 
 ### Available metrics
 
-| Metric                | Type            | Description                                                                         |
-| --------------------- | --------------- | ----------------------------------------------------------------------------------- |
-| `requests`            | integer         | Total request count                                                                 |
-| `requests_per_minute` | float           | Requests per minute                                                                 |
-| `consumers`           | integer         | Number of distinct consumers                                                        |
-| `bytes_received`      | integer         | Total size of the request bodies, in bytes                                          |
-| `bytes_sent`          | integer         | Total size of the response bodies, in bytes                                         |
-| `request_size_avg`    | float, nullable | Average request body size, in bytes; null if no sizes are stored                    |
-| `response_size_avg`   | float, nullable | Average response body size, in bytes; null if no sizes are stored                   |
-| `client_errors`       | integer         | 4xx errors, excluding those marked as expected                                      |
-| `server_errors`       | integer         | 5xx errors                                                                          |
-| `error_rate`          | float           | Ratio of client and server errors to all requests, excluding expected client errors |
-| `response_time_p50`   | integer         | 50th percentile response time (ms)                                                  |
-| `response_time_p75`   | integer         | 75th percentile response time (ms)                                                  |
-| `response_time_p90`   | integer         | 90th percentile response time (ms)                                                  |
-| `response_time_p95`   | integer         | 95th percentile response time (ms)                                                  |
-| `response_time_p99`   | integer         | 99th percentile response time (ms)                                                  |
-| `apdex_satisfied`     | integer         | Requests that the Apdex score counts as satisfied                                   |
-| `apdex_tolerated`     | integer         | Requests that the Apdex score counts as tolerated                                   |
-| `apdex_frustrated`    | integer         | Requests that the Apdex score counts as frustrated                                  |
-| `apdex_score`         | float           | Apdex score from 0 to 1, based on each endpoint's target response time              |
-| `cpu_percent_avg`     | float, nullable | Average CPU usage, in percent                                                       |
-| `cpu_percent_min`     | float, nullable | Minimum CPU usage, in percent                                                       |
-| `cpu_percent_max`     | float, nullable | Maximum CPU usage, in percent                                                       |
-| `memory_rss_mb_avg`   | float, nullable | Average resident memory (RSS), in megabytes                                         |
-| `memory_rss_mb_min`   | float, nullable | Minimum resident memory (RSS), in megabytes                                         |
-| `memory_rss_mb_max`   | float, nullable | Maximum resident memory (RSS), in megabytes                                         |
+| Metric                | Type              | Description                                                                         |
+| --------------------- | ----------------- | ----------------------------------------------------------------------------------- |
+| `requests`            | integer           | Total request count                                                                 |
+| `requests_per_minute` | float             | Requests per minute                                                                 |
+| `consumers`           | integer           | Number of distinct consumers                                                        |
+| `bytes_received`      | integer           | Total size of the request bodies, in bytes                                          |
+| `bytes_sent`          | integer           | Total size of the response bodies, in bytes                                         |
+| `request_size_avg`    | float, nullable   | Average request body size, in bytes; null if no sizes are stored                    |
+| `response_size_avg`   | float, nullable   | Average response body size, in bytes; null if no sizes are stored                   |
+| `client_errors`       | integer           | 4xx errors, excluding those marked as expected                                      |
+| `server_errors`       | integer           | 5xx errors                                                                          |
+| `error_rate`          | float             | Ratio of client and server errors to all requests, excluding expected client errors |
+| `response_time_p50`   | integer, nullable | 50th percentile response time (ms)                                                  |
+| `response_time_p75`   | integer, nullable | 75th percentile response time (ms)                                                  |
+| `response_time_p90`   | integer, nullable | 90th percentile response time (ms)                                                  |
+| `response_time_p95`   | integer, nullable | 95th percentile response time (ms)                                                  |
+| `response_time_p99`   | integer, nullable | 99th percentile response time (ms)                                                  |
+| `apdex_satisfied`     | integer           | Requests that the Apdex score counts as satisfied                                   |
+| `apdex_tolerated`     | integer           | Requests that the Apdex score counts as tolerated                                   |
+| `apdex_frustrated`    | integer           | Requests that the Apdex score counts as frustrated                                  |
+| `apdex_score`         | float, nullable   | Apdex score from 0 to 1, based on each endpoint's target response time              |
+| `cpu_percent_avg`     | float, nullable   | Average CPU usage, in percent                                                       |
+| `cpu_percent_min`     | float, nullable   | Minimum CPU usage, in percent                                                       |
+| `cpu_percent_max`     | float, nullable   | Maximum CPU usage, in percent                                                       |
+| `memory_rss_mb_avg`   | float, nullable   | Average resident memory (RSS), in megabytes                                         |
+| `memory_rss_mb_min`   | float, nullable   | Minimum resident memory (RSS), in megabytes                                         |
+| `memory_rss_mb_max`   | float, nullable   | Maximum resident memory (RSS), in megabytes                                         |
 
 **CPU and memory metrics** come from one-minute averages of CPU usage and peaks of resident memory per instance. Averages are taken across instances, then across minutes; minimum and maximum across all instances and minutes. They can be queried alone or with request metrics, but then `env` is the only field to group by or filter on, and `--since` can be at most 31 days ago.
 

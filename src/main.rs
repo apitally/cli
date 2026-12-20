@@ -349,7 +349,7 @@ enum Command {
         #[arg(long, value_parser = ["asc", "desc"])]
         sort_direction: Option<String>,
 
-        /// Maximum number of rows to return, applied after sorting
+        /// Maximum number of rows to return, applied after sorting (default and maximum: 1,000,000)
         #[arg(long)]
         limit: Option<i64>,
 
