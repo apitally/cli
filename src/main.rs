@@ -635,6 +635,7 @@ enum Command {
     /// annotations, alerts, metrics, request_logs, spans.
     Sql {
         /// SQL query to execute (reads from stdin if omitted)
+        #[arg(allow_hyphen_values = true)]
         query: Option<String>,
 
         /// Path to DuckDB database file
@@ -1105,6 +1106,12 @@ mod tests {
                 .unwrap()
                 .command,
             Command::Sql { db: None, .. }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["apitally", "sql", "-- comment\nSELECT 1"])
+                .unwrap()
+                .command,
+            Command::Sql { query: Some(_), .. }
         ));
         assert!(matches!(
             Cli::try_parse_from(["apitally", "reset-db"])
