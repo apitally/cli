@@ -374,8 +374,8 @@ Filter `request_body_json` or `response_body_json` to compare a value at a JSONP
 Example NDJSON output (without `--db`):
 
 ```json
-{"timestamp":"2026-01-01T00:16:00.000Z","request_uuid":"c6d32f8a-0bc1-43c1-b6c5-7d04363dc97c","env":"prod","method":"GET","path":"/test/2","url":"https://api.example.com/test/2","consumer_identifier":"bob@example.com","request_size_bytes":0,"status_code":500,"response_time_ms":68,"response_size_bytes":66,"client_ip":"198.51.100.22","client_country_iso_code":"US"}
-{"timestamp":"2026-01-01T00:15:00.000Z","request_uuid":"2fbc1df6-3124-4ed1-a376-7d2c64e4d5cf","env":"prod","method":"GET","path":"/test/1","url":"https://api.example.com/test/1","consumer_identifier":"bob@example.com","request_size_bytes":0,"status_code":404,"response_time_ms":122,"response_size_bytes":66,"client_ip":"203.0.113.10","client_country_iso_code":"DE"}
+{"timestamp":"2026-01-01T00:16:00.000Z","request_uuid":"c6d32f8a-0bc1-43c1-b6c5-7d04363dc97c","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","method":"GET","url":"https://api.example.com/test/2","env":"prod","path":"/test/2","consumer_identifier":"bob@example.com","request_size_bytes":0,"status_code":500,"response_time_ms":68,"response_size_bytes":66,"client_ip":"198.51.100.22","client_country_iso_code":"US"}
+{"timestamp":"2026-01-01T00:15:00.000Z","request_uuid":"2fbc1df6-3124-4ed1-a376-7d2c64e4d5cf","trace_id":"0af7651916cd43dd8448eb211c80319c","method":"GET","url":"https://api.example.com/test/1","env":"prod","path":"/test/1","consumer_identifier":"bob@example.com","request_size_bytes":0,"status_code":404,"response_time_ms":122,"response_size_bytes":66,"client_ip":"203.0.113.10","client_country_iso_code":"DE"}
 ```
 
 ## `request-details`
@@ -490,8 +490,8 @@ DuckDB uses a [PostgreSQL-compatible SQL dialect](https://duckdb.org/docs/stable
 Example output:
 
 ```json
-{"timestamp":"2026-01-01T00:16:00.000Z","method":"POST","path":"/users","status_code":500}
-{"timestamp":"2026-01-01T00:15:00.000Z","method":"GET","path":"/users/{userId}","status_code":404}
+{"timestamp":"2026-01-01T00:16:00Z","method":"POST","path":"/users","status_code":500}
+{"timestamp":"2026-01-01T00:15:00Z","method":"GET","path":"/users/{userId}","status_code":404}
 ```
 
 ## `reset-db`

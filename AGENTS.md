@@ -105,7 +105,7 @@ Triggered by publishing a GitHub release. Two jobs:
 
 ### Module `run()` functions
 
-Each command module exposes a `pub fn run(...)` that does all the work: resolve auth, call the API, write output. The last parameter is `impl Write` (stdout in production, `Vec<u8>` in tests), except `auth::run`, which writes only to stderr and takes the `auth.json` path instead. Data goes to the writer (stdout), human messages and progress go to stderr.
+Each command module exposes a `pub fn run(...)` that does all the work: resolve auth, call the API, write output. The last parameter is `impl Write` (stdout in production, `Vec<u8>` in tests), except `auth::run` and `reset_db::run`, which write only to stderr; `auth::run` takes the `auth.json` path instead. Data goes to the writer (stdout), human messages and progress go to stderr.
 
 ### Error handling and exit codes
 
@@ -123,7 +123,7 @@ Exit code 2 comes from clap (usage errors). `check_response` in `utils.rs` centr
 
 API requests use `api_get`/`api_post` helpers in `utils.rs`. The API key is sent as a Bearer token.
 
-Query commands (`metrics`, `request-logs`, `spans`) must send an `Accept` header; without it the API returns a single page of JSON instead of a stream. They must also send explicit `fields`, `metrics` and `group_by`, because a database import fails on any column its table lacks.
+Query commands (`metrics`, `request-logs`, `spans`) must send an `Accept` header; without it the API returns a single page of JSON instead of a stream. They must also send explicit `fields` and `metrics`, because a database import fails on any column its table lacks.
 
 ### DuckDB tables
 
