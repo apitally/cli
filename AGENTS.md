@@ -11,15 +11,19 @@ src/
   main.rs               Entry point, CLI argument parsing (clap), command dispatch
   auth.rs               Authentication config (load/save/resolve) + auth command (device flow via /v1/cli-auth/*)
   whoami.rs             Whoami command (auth check, team info)
-  apps.rs               Apps command (fetch, DB write)
+  apps.rs               Apps command (fetch, DB write to apps and app_envs)
   consumers.rs          Consumers command (paginated fetch, DB write)
-  endpoints.rs          Endpoints command (fetch, DB write)
+  consumer_groups.rs    Consumer groups command (paginated fetch, DB write)
+  endpoints.rs          Endpoints command (paginated fetch, DB write)
+  annotations.rs        Annotations command (paginated fetch, DB write)
+  alerts.rs             Alerts command (paginated fetch, DB write)
   metrics.rs            Metrics command (Arrow IPC or NDJSON streaming)
   request_logs.rs       Request logs command (Arrow IPC or NDJSON streaming)
-  request_details.rs    Request details command (single request fetch, DB write)
-  traces.rs             Traces command (Arrow IPC or NDJSON streaming)
+  spans.rs              Spans command, alias traces (Arrow IPC or NDJSON streaming)
+  request_details.rs    Request details command (single request fetch, JSON passthrough)
   sql.rs                SQL command (query DuckDB, output NDJSON)
-  utils.rs              Shared helpers (open DuckDB connection, check HTTP response)
+  reset_db.rs           Reset DB command (drop and recreate all tables)
+  utils.rs              Shared helpers (HTTP requests and errors, pagination, DuckDB table check and staging)
 npm/
   cli.js                Thin wrapper that spawns the native binary
   install.js            postinstall script that downloads the correct binary
@@ -44,15 +48,19 @@ skills/
 | Subcommand        | Data source                                             |
 | ----------------- | ------------------------------------------------------- |
 | `auth`            | `POST /v1/cli-auth/sessions`, `POST /v1/cli-auth/token` |
-| `whoami`          | `GET /v1/team`                                          |
-| `apps`            | `GET /v1/apps`                                          |
-| `consumers`       | `GET /v1/apps/{app_id}/consumers`                       |
-| `endpoints`       | `GET /v1/apps/{app_id}/endpoints`                       |
-| `metrics`         | `POST /v1/apps/{app_id}/metrics`                        |
-| `request-logs`    | `POST /v1/apps/{app_id}/request-logs`                   |
-| `traces`          | `POST /v1/apps/{app_id}/traces`                         |
-| `request-details` | `GET /v1/apps/{app_id}/request-logs/{request_uuid}`     |
+| `whoami`          | `GET /v2/team`                                          |
+| `apps`            | `GET /v2/apps`                                          |
+| `consumers`       | `GET /v2/apps/{app_id}/consumers`                       |
+| `consumer-groups` | `GET /v2/apps/{app_id}/consumer-groups`                 |
+| `endpoints`       | `GET /v2/apps/{app_id}/endpoints`                       |
+| `annotations`     | `GET /v2/apps/{app_id}/annotations`                     |
+| `alerts`          | `GET /v2/apps/{app_id}/alerts`                          |
+| `metrics`         | `POST /v2/apps/{app_id}/metrics`                        |
+| `request-logs`    | `POST /v2/apps/{app_id}/request-logs`                   |
+| `spans`           | `POST /v2/apps/{app_id}/spans` (hidden alias `traces`)  |
+| `request-details` | `GET /v2/apps/{app_id}/request-logs/{request_uuid}`     |
 | `sql`             | Local DuckDB                                            |
+| `reset-db`        | Local DuckDB                                            |
 
 ## Authentication with API
 
@@ -109,11 +117,20 @@ Each command module exposes a `pub fn run(...)` that does all the work: resolve 
 | `input_err()` | 4         | Bad user input, 400/404/422       |
 | `api_err()`   | 5         | Server errors, transport failures |
 
-Exit code 2 comes from clap (usage errors). `check_response` in `utils.rs` centralizes HTTP status-to-error mapping.
+Exit code 2 comes from clap (usage errors). `check_response` in `utils.rs` centralizes HTTP status-to-error mapping, and prints the message and validation details of v2 error responses, falling back to the raw body for other responses.
 
 ### HTTP conventions
 
-API requests use `api_get`/`api_post` helpers in `utils.rs`. API key is sent as the `Api-Key` header.
+API requests use `api_get`/`api_post` helpers in `utils.rs`. The API key is sent as `Authorization: Bearer <key>`. The device login flow in `auth.rs` uses the unauthenticated `api_post_without_key` and the v1 `cli-auth` routes.
+
+- **Lists** (`consumers`, `consumer-groups`, `endpoints`, `annotations`, `alerts`) use `fetch_pages`, which follows `next_token` with up to 1,000 rows per page and stops at `--limit`. Repeated filter flags become repeated query parameters.
+- **Queries** (`metrics`, `request-logs`, `spans`) send one POST with a JSON body and an `Accept` header that selects the stream format: `application/x-ndjson` for stdout, `application/vnd.apache.arrow.stream` for `--db`. They always send explicit `fields`, `metrics` and `group_by`.
+
+### DuckDB tables
+
+Each table has one `TableDefinition` (name, `CREATE TABLE` statement, refetchable flag) in its command module. `ensure_table` runs before every write: it creates a missing table, adds missing columns, recreates a refetchable table (`apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`) with any other difference, and fails with an input error for other tables. Don't write `ALTER TABLE` migrations; add the column to the definition. `reset_db.rs` lists all definitions.
+
+Streaming imports stage Arrow batches in a temporary table and replace stored rows only after the whole stream was read. `staging_insert_sql` builds the staging insert from the Arrow schema and fails if the table lacks a column. Span time columns are `TIMESTAMP_NS`: `spans.rs` removes the Arrow timezone from timestamps before registration, as duckdb-rs would otherwise import them as microsecond `TIMESTAMPTZ`.
 
 ## Tests
 
@@ -122,7 +139,7 @@ Inline `#[cfg(test)] mod tests` in each source file. Run with `cargo test`.
 - **Few, coarse-grained tests**: each command module typically has just two tests — `test_run_ndjson` and `test_run_with_db` — that call the module's `run()` function end-to-end with a mock HTTP server. Not many small unit tests.
 - **HTTP mocking**: `mockito` — tests register endpoints with canned responses and assert they were called.
 - **Output capture**: `run()` functions accept `impl Write`; tests pass a `Vec<u8>` buffer and assert on the NDJSON output. DB tests query the written rows instead.
-- **Shared helpers** in `utils::test_utils`: `temp_db()` (temp dir + DB path), `parse_ndjson()` (deserialize NDJSON from buffer).
+- **Shared helpers** in `utils::test_utils`: `temp_db()` (temp dir + DB path), `parse_ndjson()` (deserialize NDJSON from buffer), `query_is()` (request matcher for exact query parameters, including repeated ones, which `mockito::Matcher::UrlEncoded` can't match).
 - **CI** (`.github/workflows/tests.yaml`): `cargo fmt --check`, `cargo clippy`, `cargo llvm-cov`.
 
 ## Conventions

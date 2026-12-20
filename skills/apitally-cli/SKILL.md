@@ -1,20 +1,21 @@
 ---
 name: apitally-cli
 description: >
-  Retrieve and investigate API metrics, request logs, and traces from Apitally.
-  Fetches aggregated metrics, request logs, traces, consumers, and app metadata via the CLI,
-  stores data in a local DuckDB database, and runs SQL queries to investigate issues
-  or answer questions. Use when the user mentions Apitally, the Apitally CLI, API
-  metrics, request logs, traces, or API consumers.
+  Retrieve and investigate API metrics, request logs, traces, consumers, alerts and annotations
+  from Apitally via the CLI, store them in a local DuckDB database, and run SQL queries to
+  investigate issues or answer questions. Use when the user mentions Apitally, the Apitally CLI,
+  API metrics, request logs, traces, API consumers, alerts or annotations.
 ---
 
 # Apitally CLI
 
 The Apitally CLI retrieves data from [Apitally](https://apitally.io) and optionally stores it in a local DuckDB database for investigation with SQL. Three main data sources:
 
-- **Metrics** — pre-aggregated data (request counts, error rates, response time percentiles, throughput). Retention: **30 days** at 1-minute intervals, **13 months** at 30-minute intervals.
-- **Request logs** - individual API requests with method, URL, status code, response time, consumer, headers, payloads, custom attributes, exceptions, and trace IDs. Retention: **15 days**.
-- **Traces** - individual operations such as database queries and external calls, with duration, status, attributes, and events. Availability depends on ingestion, configuration, and span retention.
+- **Metrics** — pre-aggregated data (request counts, error rates, response time percentiles, Apdex, throughput, CPU and memory usage). Retention: **31 days** for intervals shorter than 30 minutes and for CPU and memory metrics, **13 months** at 30-minute intervals and longer.
+- **Request logs** - individual API requests with method, URL, status code, response time, consumer, headers, payloads, custom attributes, exceptions, and trace IDs. Retention: the plan's log retention period (**15 days** by default).
+- **Spans** - individual operations of traces, such as database queries and external calls, with duration, status, attributes, and events. Retention: the same as request logs. Availability depends on ingestion and configuration.
+
+Supporting data: apps and environments, endpoints, consumers and consumer groups, and two kinds of events in time: **annotations** (e.g. releases) and **alerts** (triggered alert rules and failed liveness or health checks).
 
 Run commands with `npx` (no install needed):
 
@@ -24,31 +25,38 @@ npx @apitally/cli <command> [--api-key <key>]
 
 A team-scoped API key is required to use the CLI. The `auth` command saves an API key to `~/.apitally/auth.json`, which is then used by all subsequent commands unless overridden by the `--api-key` flag. If any command exits with code 3 (auth error), ask the user to run `npx @apitally/cli auth` to authenticate, then continue.
 
-List results and SQL queries output NDJSON to stdout by default. With `--db`, fetching commands write to DuckDB instead (`~/.apitally/data.duckdb` by default), enabling queries via `sql`.
+List results and SQL queries output NDJSON to stdout by default; `request-details` and `whoami` output one JSON object. With `--db`, fetching commands write to DuckDB instead (`~/.apitally/data.duckdb` by default), enabling queries via `sql`.
 
 ## Key Concepts
 
-- **App and environment** — An app is a monitored API application, identified by a numeric `app_id`. Each app has one or more environments (e.g. "prod", "dev"). The `env` field on request logs is a string matching the environment name.
-- **Consumer** — An API client or user tracked by Apitally, identified within an app by its `identifier`, a string set by the application (e.g. email, username). `name` is a display name (generated from the identifier unless set) and `group` an optional group name. Request logs and metrics carry these as `consumer_identifier`, `consumer_name` and `consumer_group`, for selecting, filtering and grouping.
+- **App and environment** — An app is a monitored API application, identified by a numeric `app_id`. Each app has one or more environments (e.g. "prod", "dev"). The `env` field on request logs, metrics, spans, annotations and alerts is a string matching the environment name.
+- **Consumer** — An API client or user tracked by Apitally, identified within an app by its `identifier`, a string set by the application (e.g. email, username). `name` is a display name (generated from the identifier unless set) and `group` an optional consumer group name. Request logs and metrics carry these as `consumer_identifier`, `consumer_name` and `consumer_group`, for selecting, filtering and grouping.
 - **Path vs URL** — `path` is the parameterized route template (e.g. `/users/{user_id}`), good for grouping by endpoint. `url` is the full request URL with actual values and query parameters (e.g. `https://api.example.com/users/123?limit=10`).
-- **Application logs** — Server-side log entries emitted by application code during request handling. Only available via `request-details` as the `logs` field.
-- **Traces and spans** - Spans are OpenTelemetry units of work retrieved through `traces` or `request-details`. Identity is `(app_id, trace_id, span_id)`; parent links use `parent_span_id` within the same app and trace. Spans can exist without request logs. Multiple requests can share a trace.
+- **Expected errors** — Client error status codes can be marked as expected per endpoint (`endpoints.expected_error_status_codes`). They don't count towards `client_errors` and `error_rate`; group or filter metrics by `expected_error` to see them.
+- **Application logs** — Server-side log entries emitted by application code during request handling. Only available in the `request-details` output as the `logs` field.
+- **Traces and spans** - Spans are OpenTelemetry units of work retrieved through `spans` or embedded in `request-details`. Identity is `(app_id, trace_id, span_id)`; parent links use `parent_span_id` within the same app and trace. Spans can exist without request logs. Multiple requests can share a trace.
+- **Annotations and alerts** — Annotations mark a point in time (`timestamp`), for one environment or all (`env` is null). Alerts have `triggered_at` and `resolved_at` (null while ongoing). Use both to explain changes in metrics.
 
 ## Command Quick Reference
 
-All commands are run via `npx @apitally/cli <command>`. For full details, see [references/commands.md](references/commands.md).
+All commands are run via `npx @apitally/cli <command>`. For full details, see [references/commands.md](references/commands.md). List filters marked `...` can be repeated to match any value.
 
 - `auth [--api-key <key>]` -- configure API key
 - `whoami` -- check auth, show team
-- `apps [--db [<path>]]` -- list apps (get app IDs)
-- `consumers <app-id> [--requests-since <dt>] [--db [<path>]]` -- list consumers for an app, with their attributes
-- `endpoints <app-id> [--method <methods>] [--path <pattern>] [--db [<path>]]` -- list endpoints for an app
-- `metrics <app-id> --since <dt> [--until <dt>] --metrics <json> [--interval <interval>] [--group-by <json>] [--filters <json>] [--timezone <tz>] [--db [<path>]]` -- fetch aggregated metrics
-- `request-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch request logs (max 1,000,000 rows at once); `--since` is required unless a `request_uuid` filter is applied
-- `traces <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch individual spans; `--since` is required unless a `trace_id` filter is applied
-- `request-details <app-id> <request-uuid> [--db [<path>]]` -- fetch full details for a single request (including headers, payloads, exception info, application logs, and spans)
+- `apps [--db [<path>]]` -- list apps with their environments (get app IDs)
+- `consumers <app-id> [--id <id>]... [--identifier <id>]... [--name <name>]... [--group <group>]... [--requests-since <dt>] [--limit <n>] [--db [<path>]]` -- list consumers, newest first, with their attributes
+- `consumer-groups <app-id> [--name <name>]... [--limit <n>] [--db [<path>]]` -- list consumer groups with their number of consumers
+- `endpoints <app-id> [--env <env>]... [--method <methods>]... [--path <pattern>]... [--limit <n>] [--db [<path>]]` -- list endpoints with targets and expected errors
+- `annotations <app-id> [--env <env>]... [--since <dt>] [--until <dt>] [--limit <n>] [--db [<path>]]` -- list annotations, newest first
+- `alerts <app-id> [--env <env>]... [--alert-rule-id <id>]... [--since <dt>] [--until <dt>] [--limit <n>] [--db [<path>]]` -- list alerts, newest first
+- `metrics <app-id> --since <dt> [--until <dt>] --metrics <json> [--interval <interval>] [--group-by <json>] [--filters <json>] [--timezone <tz>] [--sort-by <metric>] [--sort-direction <asc|desc>] [--limit <n>] [--db [<path>]]` -- fetch aggregated metrics
+- `request-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch request logs, newest first (max 1,000,000 rows at once)
+- `spans <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch individual spans, newest first
+- `request-details <app-id> <request-uuid>` -- fetch full details for a single request (headers, payloads, exception, consumer, application logs, and spans) as one JSON object
 - `sql "<query>" [--db <path>]` -- run SQL against local DuckDB
 - `reset-db [--db <path>]` -- drop and recreate all tables in local DuckDB
+
+`--since` is required for `metrics`, `request-logs` and `spans`. It can be omitted only for `request-logs` filtered by `request_uuid` and `spans` filtered by `trace_id` (with `eq` or `in`). Metrics with an interval shorter than 30 minutes are limited to the last 31 days. Datetimes without an offset are UTC.
 
 ## Investigation Workflow
 
@@ -56,8 +64,8 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 
 2. **Determine the time range** — check if the user specified a time range (e.g. "last 24 hours", "since Monday", a specific date). If not, default to the last 7 days. Use this time range consistently for `--requests-since` / `--since` / `--until` flags and SQL `WHERE` conditions throughout the investigation.
 
-3. **Fetch supporting data if needed** — skip unless you need endpoint discovery or consumer attributes.
-   - **Endpoints**: use `endpoints` to discover available method/path combinations for filtering. Use `--method` and/or `--path` to filter (e.g. `--path '*users*'`).
+3. **Fetch supporting data if needed** — skip unless you need endpoint discovery, consumer attributes or events in time.
+   - **Endpoints**: use `endpoints` to discover available method/path combinations for filtering, their target response times and expected error status codes. Use `--method` and/or `--path` to filter (e.g. `--path '*users*'`).
 
      ```
      npx @apitally/cli endpoints <app-id> [--method <methods>] [--path <pattern>]
@@ -73,8 +81,15 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
      npx @apitally/cli sql "SELECT identifier FROM consumers WHERE app_id = <app-id> AND (attributes->>'$.plan') = 'pro'"
      ```
 
+   - **Annotations and alerts**: use them to find releases and incidents in the time range that may explain changes in metrics.
+
+     ```
+     npx @apitally/cli annotations <app-id> --since "<since>" --db
+     npx @apitally/cli alerts <app-id> --since "<since>" --db
+     ```
+
 4. **Fetch data** — choose based on the question. Always read the [command reference](references/commands.md) for available options.
-   - **Metrics** — for questions that can be answered with aggregated metrics: traffic volume, error rates, response time trends, throughput, distinct consumers, endpoint comparisons. Use `--group-by` and `--interval` to break down by environment, endpoint, consumer, status code, or time period.
+   - **Metrics** — for questions that can be answered with aggregated metrics: traffic volume, error rates, response time trends, throughput, distinct consumers, endpoint comparisons, CPU and memory usage. Use `--group-by` and `--interval` to break down by environment, endpoint, consumer, status code, or time period.
 
      ```
      npx @apitally/cli metrics <app-id> --since "<since>" \
@@ -84,6 +99,11 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 
      Group by consumer: `--group-by '["consumer_identifier"]'`
      Filter by consumer group: `--filters '[{"field":"consumer_group","op":"eq","value":"Partners"}]'`
+     Top 10 slowest endpoints (no `--interval`): `--metrics response_time_p95,requests --group-by method,path --limit 10`
+     Worst Apdex first: `--metrics apdex_score --group-by method,path --sort-direction asc --limit 10`
+     CPU and memory: `--metrics cpu_percent_avg,memory_rss_mb_max --group-by env --interval PT1H` (group and filter only by `env`; at most 31 days back)
+
+     Without `--interval`, rows are sorted by the first metric (descending, but ascending for `apdex_score`). Sort options can't be combined with `--interval`.
 
    - **Request logs** - for individual requests: errors, exceptions, headers, payloads, or requests to correlate with traces. Narrow fields and filters to avoid unnecessary volume. Refetching replaces whole records in DuckDB, clearing omitted fields; select every field still needed.
 
@@ -96,16 +116,16 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 
      Filter by endpoint: `--filters '[{"field":"method","op":"eq","value":"GET"},{"field":"path","op":"eq","value":"/v1/users/{user_id}"}]'`
      Filter by consumer: `--filters '[{"field":"consumer_identifier","op":"eq","value":"user@example.com"}]'`
-     Newest first: `--sort-direction desc --limit 20`
-     Slowest first: `--sort-by response_time_ms --sort-direction desc --limit 20`
+     Latest 20: `--limit 20`
+     Slowest first: `--sort-by response_time_ms --limit 20`
 
-     Without sort flags, `--limit` returns the oldest rows in the time range. `--fields` replaces the defaults.
+     Results are newest first by default, also with `--limit`. Use `--sort-direction asc` for the oldest first. `--fields` replaces the defaults.
 
-   - **Trace spans** - for slow database or external calls, instrumentation scopes, span errors, or events. Use `traces` to discover matching spans, then fetch discovered trace IDs without the discovery filters or sampling to inspect sibling spans. See the trace patterns below and the [full field/filter contract](references/commands.md#traces).
+   - **Spans** - for slow database or external calls, instrumentation scopes, span errors, or events. Use `spans` to discover matching spans, then fetch discovered trace IDs without the discovery filters or sampling to inspect sibling spans. See the trace patterns below and the [full field/filter contract](references/commands.md#spans).
 
-   - **Combine sources** - start broad investigations with metrics, then drill into request logs or spans. Use `request-details` for the full single-request view, including application logs.
+   - **Combine sources** - start broad investigations with metrics, then drill into request logs or spans. Use `request-details` for the full single-request view, including application logs and the request's spans.
 
-5. **Query DuckDB** using `sql` - the database persists across fetches and sessions. Filter every query by `app_id` and the investigation scope: `period_start` for metrics, `timestamp` for request logs, and exact `trace_id` values or integer `start_time_ns` bounds for spans. Include relevant environment/endpoint filters. Otherwise, unrelated stored rows can change the answer.
+5. **Query DuckDB** using `sql` - the database persists across fetches and sessions. Filter every query by `app_id` and the investigation scope: `period_start` for metrics, `timestamp` for request logs and annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans. Include relevant environment/endpoint filters. Otherwise, unrelated stored rows can change the answer.
 
    ```
    npx @apitally/cli sql "SELECT method, path, status_code, COUNT(*) as n FROM request_logs WHERE app_id = <app-id> AND timestamp >= '<since>' AND status_code >= 400 GROUP BY ALL ORDER BY n DESC"
@@ -137,38 +157,83 @@ GROUP BY method, path, status_code
 ORDER BY requests_sum DESC
 ```
 
-Then fetch the most recent request logs for a specific error to investigate further:
+### Identify a failed request and inspect its details
+
+Fetch the most recent failed requests of an endpoint (newest first by default):
 
 ```
 npx @apitally/cli request-logs <app-id> --since "<since>" \
   --fields '["timestamp","request_uuid","url","status_code","response_body_text","exception_type","exception_message"]' \
-  --filters '[{"field":"method","op":"eq","value":"<method>"},{"field":"path","op":"eq","value":"<path>"},{"field":"status_code","op":"eq","value":<status_code>}]' \
-  --sort-direction desc --limit 5
+  --filters '[{"field":"method","op":"eq","value":"<method>"},{"field":"path","op":"eq","value":"<path>"},{"field":"status_code","op":"gte","value":500}]' \
+  --limit 5
 ```
 
-Use `request-details` to fetch full details (headers, body, exception, application logs, spans) for a specific request:
+Then fetch everything about one of them with `request-details`: headers, bodies, exception and stack trace, consumer with attributes, application logs, and the spans of its trace (oldest first):
 
 ```
 npx @apitally/cli request-details <app-id> <request-uuid>
 ```
 
-### Discover slow spans and expand a trace
+`request-details` has no `--db` option. To analyze the request in SQL, store it with `request-logs` and a `request_uuid` filter (no `--since` needed), and its spans with `spans` and a `trace_id` filter.
+
+### Correlate annotations and alerts with metrics
+
+Fetch hourly error rates and response times along with annotations and alerts for the same time range:
+
+```bash
+npx @apitally/cli metrics 1 --since 7d --metrics requests,error_rate,response_time_p95 \
+  --group-by env --interval PT1H --db
+npx @apitally/cli annotations 1 --since 7d --db
+npx @apitally/cli alerts 1 --since 7d --db
+```
+
+Compare metrics in the hours before and after each annotation. An annotation with a null `env` applies to all environments:
+
+```sql
+SELECT a.label, a.timestamp,
+       avg(m.error_rate) FILTER (WHERE m.period_start < a.timestamp) AS error_rate_before,
+       avg(m.error_rate) FILTER (WHERE m.period_start >= a.timestamp) AS error_rate_after,
+       avg(m.response_time_p95) FILTER (WHERE m.period_start < a.timestamp) AS p95_before,
+       avg(m.response_time_p95) FILTER (WHERE m.period_start >= a.timestamp) AS p95_after
+FROM annotations a
+JOIN metrics m ON m.app_id = a.app_id
+  AND (a.env IS NULL OR m.env = a.env)
+  AND m.period_start >= a.timestamp - INTERVAL 6 HOUR
+  AND m.period_start < a.timestamp + INTERVAL 6 HOUR
+WHERE a.app_id = 1 AND a.timestamp >= now() - INTERVAL 7 DAY
+GROUP BY a.label, a.timestamp
+ORDER BY a.timestamp;
+```
+
+List the metrics during each alert (ongoing alerts have a null `resolved_at`):
+
+```sql
+SELECT al.name, al.triggered_at, al.resolved_at, m.period_start, m.requests, m.error_rate
+FROM alerts al
+JOIN metrics m ON m.app_id = al.app_id AND m.env = al.env
+  AND m.period_end > al.triggered_at
+  AND m.period_start < coalesce(al.resolved_at, now())
+WHERE al.app_id = 1 AND al.triggered_at >= now() - INTERVAL 7 DAY
+ORDER BY al.triggered_at, m.period_start;
+```
+
+### Discover slow spans and retrieve an ordered trace
 
 The examples below use app `1` and a sample trace ID; substitute IDs from your results. Fetch the 20 slowest spans of the last 24 hours (1,000,000 ns = 1 ms):
 
 ```bash
-npx @apitally/cli traces 1 --since 24h \
+npx @apitally/cli spans 1 --since 24h \
   --fields 'name,kind,status,duration_ns' \
-  --sort-by duration_ns --sort-direction desc --limit 20
+  --sort-by duration_ns --limit 20
 ```
 
-Fetch all available spans for a discovered trace ID. Keep only the trace-ID filter, remove sampling and time bounds, and select the fields needed for the investigation. `--fields` replaces defaults, so this example lists all fields:
+Fetch all available spans for a discovered trace ID in order. Keep only the trace-ID filter, remove sampling and time bounds, add `--sort-direction asc` (the default is newest first), and select the fields needed for the investigation. `--fields` replaces defaults, so this example lists all fields:
 
 ```bash
-npx @apitally/cli traces 1 \
-  --filters '[{"field":"trace_id","op":"in","value":["0123456789abcdef0123456789abcdef"]}]' \
-  --fields 'trace_id,span_id,parent_span_id,env,name,kind,status,start_time_ns,end_time_ns,duration_ns,attributes,events,scope_name,scope_version' --db
-npx @apitally/cli sql "SELECT span_id, parent_span_id, name, kind, status, duration_ns / 1000000.0 AS duration_ms FROM spans WHERE app_id = 1 AND trace_id = '0123456789abcdef0123456789abcdef' ORDER BY start_time_ns, span_id"
+npx @apitally/cli spans 1 --sort-direction asc \
+  --filters '[{"field":"trace_id","op":"eq","value":"0123456789abcdef0123456789abcdef"}]' \
+  --fields 'trace_id,span_id,parent_span_id,env,name,kind,status,start_time,end_time,duration_ns,attributes,events,scope_name,scope_version' --db
+npx @apitally/cli sql "SELECT span_id, parent_span_id, name, kind, status, start_time, duration_ns / 1000000.0 AS duration_ms FROM spans WHERE app_id = 1 AND trace_id = '0123456789abcdef0123456789abcdef' ORDER BY start_time, span_id"
 ```
 
 Filters select spans, not whole traces. Samples, limits, and time bounds can omit siblings; do not use partial sets as complete-trace statistics. See [JSON examples](references/duckdb_json_functions.md) for querying attributes and events.
@@ -181,7 +246,7 @@ Fetch the 20 slowest requests that have a trace ID, then expand their traces usi
 npx @apitally/cli request-logs 1 --since 24h \
   --fields 'status_code,response_time_ms' \
   --filters '[{"field":"trace_id","op":"is_not_null"}]' \
-  --sort-by response_time_ms --sort-direction desc --limit 20 --db
+  --sort-by response_time_ms --limit 20 --db
 npx @apitally/cli sql "SELECT request_uuid, trace_id, status_code, response_time_ms FROM request_logs WHERE app_id = 1 AND timestamp >= now() - INTERVAL 1 DAY AND trace_id IS NOT NULL ORDER BY response_time_ms DESC LIMIT 20"
 ```
 
@@ -193,7 +258,7 @@ FROM request_logs r
 JOIN spans s ON s.app_id = r.app_id AND s.trace_id = r.trace_id
 WHERE r.app_id = 1
   AND r.trace_id = '0123456789abcdef0123456789abcdef'
-ORDER BY r.request_uuid, s.start_time_ns, s.span_id;
+ORDER BY r.request_uuid, s.start_time, s.span_id;
 ```
 
 This can return many rows per request, and multiple requests can share a trace. Use `EXISTS` or deduplication for request counts.
@@ -249,19 +314,23 @@ ORDER BY requests DESC
 
 See [references/duckdb_json_functions.md](references/duckdb_json_functions.md) for more JSON functions and examples.
 
-### Date truncation and grouping
+### Time columns, date truncation and grouping
 
-Datetime columns are `TIMESTAMPTZ`. SQL output, date functions, and casts like `timestamp::DATE` use the system time zone. For UTC boundaries, use `timestamp AT TIME ZONE 'UTC'`:
+Most time columns are `TIMESTAMPTZ`. SQL output, date functions, and casts like `timestamp::DATE` use the system time zone. For UTC boundaries, use `timestamp AT TIME ZONE 'UTC'`:
 
 ```sql
-SELECT date_trunc('day', timestamp) AS day, count(*) AS n
+SELECT date_trunc('day', timestamp AT TIME ZONE 'UTC') AS day, count(*) AS n
 FROM request_logs WHERE app_id = <app-id> AND timestamp >= '<since>'
 GROUP BY day ORDER BY day
 ```
 
-## Legacy Database Recovery
+The span columns `start_time` and `end_time` are `TIMESTAMP_NS`: UTC with nanosecond precision, output without an offset. Compare them with UTC timestamps (`start_time >= '2026-01-01 00:00:00'`), or convert them with `timezone('UTC', start_time)` before comparing with `TIMESTAMPTZ` values such as `now()` or `request_logs.timestamp`. `epoch_ns(start_time)` returns the exact nanoseconds.
 
-If a command reports an incompatible legacy database schema, preserve the old file by choosing a new `--db` path, or obtain user permission to run `reset-db` against the same path and refetch. See [reset-db](references/commands.md#reset-db) for exact commands.
+Metrics intervals begin and end in UTC unless `--timezone` is given.
+
+## Tables From Older Versions
+
+If a command exits with code 4 and reports that a table has a layout from an older version of the CLI, the stored data is still readable with `sql`. Preserve it by writing to a new file with `--db <new-path>`, or obtain user permission to run `reset-db --db <path>` against the same file and refetch. A reset clears all tables, and data older than the retention period can't be fetched again. See [reset-db](references/commands.md#tables-from-older-versions).
 
 ## Exit Codes
 
@@ -273,6 +342,8 @@ If a command reports an incompatible legacy database schema, preserve the old fi
 | 3    | Authentication error            |
 | 4    | Input error (invalid values)    |
 | 5    | API / network error             |
+
+API errors are printed to stderr with the API's message and, for invalid input, the location of each invalid value (e.g. `body.filters.0.op`).
 
 ## References
 
