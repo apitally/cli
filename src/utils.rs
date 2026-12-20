@@ -1,10 +1,18 @@
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use duckdb::arrow::datatypes::Schema;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use ureq::http::Response;
 use ureq::{Body, BodyReader};
+
+pub const NDJSON_MEDIA_TYPE: &str = "application/x-ndjson";
+pub const ARROW_MEDIA_TYPE: &str = "application/vnd.apache.arrow.stream";
+
+const PAGE_SIZE: u64 = 1000;
 
 #[derive(Debug)]
 pub enum CliError {
@@ -61,51 +69,115 @@ pub fn open_db(path: &Path) -> Result<duckdb::Connection> {
         .with_context(|| format!("failed to open database {}", path.display()))
 }
 
-/// If `s` is a compact duration string (`<digits><m|h|d|w>`, e.g. `24h` or `7d`) or a simple
-/// ISO 8601 duration with a single month, week, day, hour or minute component (`P1M`, `P14D`,
-/// `-P2W`, `PT24H`, `PT30M`), returns the UTC instant that far in the past as RFC 3339. A month
-/// counts as 30 days. Otherwise returns `s` unchanged.
-pub fn resolve_relative_datetime(s: &str) -> String {
-    let unsigned = s.strip_prefix('-').unwrap_or(s);
-    // Compact units are lowercase only, so that 3M (often meant as months) is not read as 3 minutes
-    let normalized = if unsigned.starts_with(['p', 'P']) {
-        unsigned.to_ascii_lowercase()
-    } else {
-        unsigned.to_owned()
-    };
-    let (designator, amount) = if let Some(amount) = normalized.strip_prefix("pt") {
-        ("pt", amount)
-    } else if let Some(amount) = normalized.strip_prefix('p') {
-        ("p", amount)
-    } else {
-        ("", normalized.as_str())
-    };
-    let Some(unit) = amount.bytes().last() else {
-        return s.to_owned();
-    };
-    let seconds_per_unit = match (designator, unit) {
-        ("" | "pt", b'm') => 60,
-        ("" | "pt", b'h') => 3600,
-        ("" | "p", b'd') => 86_400,
-        ("" | "p", b'w') => 604_800,
-        ("p", b'm') => 30 * 86_400,
-        _ => return s.to_owned(),
-    };
-    let prefix = &amount[..amount.len() - 1];
-    if prefix.is_empty() || !prefix.bytes().all(|c| c.is_ascii_digit()) {
+pub struct TableDefinition {
+    pub name: &'static str,
+    /// The `CREATE TABLE` statement, which is the only definition of the table's columns
+    pub create_sql: &'static str,
+    /// Whether the next fetch fully restores the table's data, so an incompatible table can be recreated
+    pub refetchable: bool,
+}
+
+/// Creates the table if it doesn't exist and adds missing columns. A table with other differences is
+/// recreated if it is refetchable, and otherwise an error.
+pub fn ensure_table(conn: &duckdb::Connection, table: &TableDefinition) -> Result<()> {
+    let existing = table_columns(conn, table.name)?;
+    if existing.is_empty() {
+        conn.execute_batch(table.create_sql)?;
+        return Ok(());
+    }
+    let expected_conn = duckdb::Connection::open_in_memory()?;
+    expected_conn.execute_batch(table.create_sql)?;
+    let expected = table_columns(&expected_conn, table.name)?;
+    if existing.iter().all(|column| expected.contains(column)) {
+        for (name, data_type) in expected.iter().filter(|column| !existing.contains(column)) {
+            conn.execute_batch(&format!(
+                "ALTER TABLE {} ADD COLUMN {} {data_type}",
+                table.name,
+                quote_identifier(name)
+            ))?;
+        }
+        return Ok(());
+    }
+    if table.refetchable {
+        conn.execute_batch(&format!("DROP TABLE {}; {}", table.name, table.create_sql))?;
+        return Ok(());
+    }
+    Err(input_err(format!(
+        "the '{}' table in this database has a layout from an older version of the CLI.\n\n\
+         To keep its data, use a new database file with --db <new-path>.\n\
+         Or run `apitally reset-db --db <path>` and fetch the data again. A reset clears ALL tables, \
+         and data older than the retention period can no longer be fetched.",
+        table.name
+    )))
+}
+
+/// Returns the statement that inserts the columns of the Arrow schema, with the app ID, from `arrow(?)` into the
+/// staging table. Fails if `table` lacks one of the columns.
+pub fn staging_insert_sql(
+    conn: &duckdb::Connection,
+    table: &str,
+    staging_table: &str,
+    schema: &Schema,
+    app_id: i64,
+) -> Result<String> {
+    let table_columns = table_columns(conn, table)?;
+    let mut columns = Vec::new();
+    for field in schema.fields() {
+        if !table_columns.iter().any(|(name, _)| name == field.name()) {
+            return Err(input_err(format!(
+                "the API returned the column '{}', which the '{table}' table doesn't have",
+                field.name()
+            )));
+        }
+        columns.push(quote_identifier(field.name()));
+    }
+    let columns = columns.join(", ");
+    Ok(format!(
+        "INSERT INTO {staging_table} (app_id, {columns}) SELECT {app_id}, {columns} FROM arrow(?)"
+    ))
+}
+
+fn table_columns(conn: &duckdb::Connection, table: &str) -> Result<Vec<(String, String)>> {
+    let columns = conn
+        .prepare(
+            "SELECT column_name, data_type FROM information_schema.columns \
+             WHERE table_catalog = current_database() AND table_schema = 'main' AND table_name = ? \
+             ORDER BY ordinal_position",
+        )?
+        .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(columns)
+}
+
+fn quote_identifier(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+pub fn write_ndjson<T: Serialize>(mut writer: impl Write, rows: &[T]) -> Result<()> {
+    for row in rows {
+        serde_json::to_writer(&mut writer, row)?;
+        writeln!(writer)?;
+    }
+    Ok(())
+}
+
+/// Send durations as positive ISO 8601 values so the API counts back from the time of each request.
+pub fn normalize_time_bound(s: &str) -> String {
+    if s.starts_with(['P', 'p']) {
+        return s.to_ascii_uppercase();
+    }
+    let digits = s.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
         return s.to_owned();
     }
-    let Ok(n) = prefix.parse::<i64>() else {
-        return s.to_owned();
-    };
-    let Some(secs) = n.checked_mul(seconds_per_unit) else {
-        return s.to_owned();
-    };
-    let duration = chrono::Duration::seconds(secs);
-    let Some(dt) = chrono::Utc::now().checked_sub_signed(duration) else {
-        return s.to_owned();
-    };
-    dt.to_rfc3339()
+    let (amount, unit) = s.split_at(digits);
+    match unit {
+        "m" => format!("PT{amount}M"),
+        "h" => format!("PT{amount}H"),
+        "d" => format!("P{amount}D"),
+        "w" => format!("P{amount}W"),
+        _ => s.to_owned(),
+    }
 }
 
 /// Parses a string as either a JSON array or a comma-separated list of strings.
@@ -125,10 +197,53 @@ pub fn parse_string_list(s: &str) -> Result<serde_json::Value> {
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
 const MAX_RETRIES: u32 = 2;
 
-pub fn api_get(url: &str, api_key: &str, query: &[(&str, &str)]) -> Result<Response<Body>> {
+#[derive(Deserialize)]
+struct Page<T> {
+    data: Vec<T>,
+    next_token: Option<String>,
+}
+
+/// Fetches the pages of a list until the last page or until `limit` rows, and passes each page to `handle_page`.
+/// With a `progress` message, prints the running row count followed by the message.
+pub fn fetch_pages<T: DeserializeOwned>(
+    url: &str,
+    api_key: &str,
+    query: &[(&str, String)],
+    limit: Option<u64>,
+    progress: Option<&str>,
+    mut handle_page: impl FnMut(Vec<T>) -> Result<()>,
+) -> Result<()> {
+    let mut total = 0;
+    let mut next_token = None;
+    loop {
+        let page_size = limit.map_or(PAGE_SIZE, |limit| PAGE_SIZE.min(limit - total));
+        let mut page_query = query.to_vec();
+        page_query.push(("limit", page_size.to_string()));
+        if let Some(token) = next_token.take() {
+            page_query.push(("next_token", token));
+        }
+        let mut response = api_get(url, api_key, &page_query)?;
+        let page: Page<T> = response.body_mut().read_json()?;
+        total += page.data.len() as u64;
+        handle_page(page.data)?;
+        if let Some(message) = progress {
+            eprint!("\r{total} {message}...");
+        }
+        match page.next_token {
+            Some(token) if limit.is_none_or(|limit| total < limit) => next_token = Some(token),
+            _ => break,
+        }
+    }
+    if progress.is_some() {
+        eprintln!("\nDone.");
+    }
+    Ok(())
+}
+
+pub fn api_get(url: &str, api_key: &str, query: &[(&str, String)]) -> Result<Response<Body>> {
     send_with_retry(|| {
         let mut req = ureq::get(url)
-            .header("Api-Key", api_key)
+            .header("Authorization", format!("Bearer {api_key}"))
             .config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(5)))
@@ -141,14 +256,22 @@ pub fn api_get(url: &str, api_key: &str, query: &[(&str, &str)]) -> Result<Respo
     })
 }
 
-pub fn api_post(url: &str, api_key: &str, body: &serde_json::Value) -> Result<Response<Body>> {
+/// Sends a query and returns its result as a stream in the format of the `accept` media type.
+pub fn api_post(
+    url: &str,
+    api_key: &str,
+    accept: &str,
+    body: &serde_json::Value,
+) -> Result<Response<Body>> {
     send_with_retry(|| {
         ureq::post(url)
-            .header("Api-Key", api_key)
+            .header("Authorization", format!("Bearer {api_key}"))
+            .header("Accept", accept)
             .config()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_recv_response(Some(Duration::from_secs(15)))
+            // The API waits for the first result before sending headers. Allow 30s for the query plus 5s for overhead.
+            .timeout_recv_response(Some(Duration::from_secs(35)))
             .build()
             .send_json(body)
             .map_err(|e| api_err(e.to_string()))
@@ -211,11 +334,47 @@ fn send_with_retry(mut send: impl FnMut() -> Result<Response<Body>>) -> Result<R
     }
 }
 
+#[derive(Deserialize)]
+struct ErrorResponse {
+    error: ErrorBody,
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    message: String,
+    #[serde(default)]
+    details: Vec<ErrorDetail>,
+}
+
+#[derive(Deserialize)]
+struct ErrorDetail {
+    #[serde(default)]
+    location: Vec<serde_json::Value>,
+    message: String,
+}
+
 fn check_response(response: &mut Response<Body>) -> Result<()> {
     let status = response.status().as_u16();
     if status >= 400 {
         let body = response.body_mut().read_to_string().unwrap_or_default();
-        let msg = format!("API returned {status} status:\n{body}");
+        let msg = match serde_json::from_str::<ErrorResponse>(&body) {
+            Ok(ErrorResponse { error }) => {
+                let mut msg = format!("API returned {status} status: {}", error.message);
+                for detail in error.details {
+                    let location: Vec<String> = detail
+                        .location
+                        .iter()
+                        .map(|part| match part {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .collect();
+                    msg += &format!("\n  {}: {}", location.join("."), detail.message);
+                }
+                msg
+            }
+            Err(_) => format!("API returned {status} status:\n{body}"),
+        };
         return Err(match status {
             401 | 403 => auth_err(msg),
             400 | 404 | 422 => input_err(msg),
@@ -233,9 +392,13 @@ mod tests {
     use super::*;
 
     fn resp(status: u16) -> Response<Body> {
+        resp_with_body(status, "")
+    }
+
+    fn resp_with_body(status: u16, body: &str) -> Response<Body> {
         Response::builder()
             .status(status)
-            .body(Body::builder().data(""))
+            .body(Body::builder().data(body.to_owned()))
             .unwrap()
     }
 
@@ -252,39 +415,18 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_relative_datetime() {
-        assert_eq!(
-            resolve_relative_datetime("2025-01-01T00:00:00Z"),
-            "2025-01-01T00:00:00Z"
-        );
-
-        fn assert_approximately_now_minus(out: &str, expected_secs: i64) {
-            let t: chrono::DateTime<chrono::Utc> = out.parse().expect("parse rfc3339");
-            let ago = (chrono::Utc::now() - t).num_seconds();
-            assert!(
-                (ago - expected_secs).abs() <= 3,
-                "expected ~{expected_secs}s ago, got {ago}s ({out:?})"
-            );
+    fn test_normalize_time_bound() {
+        for (input, expected) in [
+            ("30m", "PT30M"),
+            ("2h", "PT2H"),
+            ("31d", "P31D"),
+            ("1w", "P1W"),
+            ("p14d", "P14D"),
+        ] {
+            assert_eq!(normalize_time_bound(input), expected);
         }
-
-        assert_approximately_now_minus(&resolve_relative_datetime("30m"), 30 * 60);
-        assert_approximately_now_minus(&resolve_relative_datetime("2h"), 2 * 3600);
-        assert_approximately_now_minus(&resolve_relative_datetime("3d"), 259_200);
-        assert_approximately_now_minus(&resolve_relative_datetime("1w"), 604_800);
-
-        assert_approximately_now_minus(&resolve_relative_datetime("P14D"), 14 * 86_400);
-        assert_approximately_now_minus(&resolve_relative_datetime("-P14D"), 14 * 86_400);
-        assert_approximately_now_minus(&resolve_relative_datetime("p14d"), 14 * 86_400);
-        assert_approximately_now_minus(&resolve_relative_datetime("-2h"), 2 * 3600);
-        assert_approximately_now_minus(&resolve_relative_datetime("PT24H"), 24 * 3600);
-        assert_approximately_now_minus(&resolve_relative_datetime("PT30M"), 30 * 60);
-        assert_approximately_now_minus(&resolve_relative_datetime("-PT30M"), 30 * 60);
-
-        assert_approximately_now_minus(&resolve_relative_datetime("P1M"), 30 * 86_400);
-        assert_approximately_now_minus(&resolve_relative_datetime("-P3M"), 90 * 86_400);
-
-        for unsupported in ["P1H", "PT1D", "TP1M", "T5M", "PP5M", "3M", "7D"] {
-            assert_eq!(resolve_relative_datetime(unsupported), unsupported);
+        for input in ["2025-01-01T00:00:00Z", "P1M", "PT24H", "3M", "7D"] {
+            assert_eq!(normalize_time_bound(input), input);
         }
     }
 
@@ -333,6 +475,16 @@ mod tests {
             };
             assert_eq!(variant, expect_variant, "status {status}");
         }
+
+        let v2_error = r#"{"error":{"code":"validation_error","message":"Invalid request","details":[
+            {"location":["body","filters",0,"op"],"message":"Input should be 'eq'"}]}}"#;
+        let err = check_response(&mut resp_with_body(422, v2_error)).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "API returned 422 status: Invalid request\n  body.filters.0.op: Input should be 'eq'"
+        );
+        let err = check_response(&mut resp_with_body(502, "Bad Gateway")).unwrap_err();
+        assert_eq!(err.to_string(), "API returned 502 status:\nBad Gateway");
     }
 
     #[test]
@@ -360,6 +512,56 @@ pub(crate) mod test_utils {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("test.db");
         (dir, db_path)
+    }
+
+    /// Returns a request matcher for a query with exactly these parameters, in any order
+    pub fn query_is(
+        expected: &[(&str, &str)],
+    ) -> impl Fn(&mockito::Request) -> bool + Send + Sync + 'static {
+        let mut expected: Vec<(String, String)> = expected
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        expected.sort();
+        move |request| {
+            let query = request
+                .path_and_query()
+                .split_once('?')
+                .map_or("", |(_, q)| q);
+            let mut pairs: Vec<(String, String)> = query
+                .split('&')
+                .filter(|pair| !pair.is_empty())
+                .map(|pair| {
+                    let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                    (percent_decode(key), percent_decode(value))
+                })
+                .collect();
+            pairs.sort();
+            pairs == expected
+        }
+    }
+
+    fn percent_decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut decoded = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'%' => {
+                    decoded.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                    i += 3;
+                }
+                b'+' => {
+                    decoded.push(b' ');
+                    i += 1;
+                }
+                byte => {
+                    decoded.push(byte);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8(decoded).unwrap()
     }
 
     pub fn parse_ndjson(buf: &[u8]) -> Vec<serde_json::Value> {

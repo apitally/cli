@@ -1,6 +1,6 @@
 # DuckDB JSON Functions
 
-Functions for querying `request_body_json`/`response_body_json`/`custom_attributes` columns in `request_logs` and `attributes`/`events` columns in `spans` (DuckDB `JSON` type).
+Functions for querying `request_body_json`/`response_body_json`/`custom_attributes` columns in `request_logs`, `attributes`/`events` columns in `spans` and the `attributes` column in `consumers` (DuckDB `JSON` type).
 
 ## Extraction Operators
 
@@ -143,9 +143,11 @@ GROUP BY r.request_uuid, r.method, r.path
 HAVING failed_items > 0
 ORDER BY failed_items DESC
 
--- Expand span events
+-- Expand span events. Event timestamps are ISO 8601 UTC strings; cast them to TIMESTAMP_NS
+-- (not TIMESTAMPTZ) to compare them with the span's start_time and end_time
 SELECT s.span_id,
-       event.value->>'$.timestamp' AS event_timestamp_utc,
+       (event.value->>'$.timestamp')::TIMESTAMP_NS AS event_time,
+       epoch_ns((event.value->>'$.timestamp')::TIMESTAMP_NS) - epoch_ns(s.start_time) AS offset_ns,
        event.value->>'$.name' AS event_name,
        event.value->>'$.attributes."exception.type"' AS exception_type
 FROM spans s, json_each(s.events) AS event

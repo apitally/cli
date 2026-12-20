@@ -135,7 +135,7 @@ pub fn run(
 }
 
 fn browser_auth(api_base_url: &str) -> Result<String> {
-    let url = format!("{api_base_url}/v1/cli-auth/sessions");
+    let url = format!("{api_base_url}/v2/cli-auth/sessions");
     let mut response = api_post_without_key(&url, &serde_json::json!({}))?;
     let session: CliAuthSessionResponse = response.body_mut().read_json()?;
 
@@ -148,7 +148,7 @@ fn browser_auth(api_base_url: &str) -> Result<String> {
     #[cfg(not(test))]
     let _ = open::that(&session.verification_url);
 
-    let token_url = format!("{api_base_url}/v1/cli-auth/token");
+    let token_url = format!("{api_base_url}/v2/cli-auth/token");
     let body = serde_json::json!({ "device_code": session.device_code });
     let deadline = Instant::now() + Duration::from_secs(session.expires_in);
     while Instant::now() < deadline {
@@ -257,7 +257,7 @@ mod tests {
     fn test_run_with_polling() {
         let mut server = mockito::Server::new();
         let sessions_mock = server
-            .mock("POST", "/v1/cli-auth/sessions")
+            .mock("POST", "/v2/cli-auth/sessions")
             .with_status(201)
             .with_header("content-type", "application/json")
             .with_body(
@@ -272,7 +272,7 @@ mod tests {
             )
             .create();
         let pending_mock = server
-            .mock("POST", "/v1/cli-auth/token")
+            .mock("POST", "/v2/cli-auth/token")
             .match_body(mockito::Matcher::Json(
                 serde_json::json!({"device_code": "test-device-code"}),
             ))
@@ -281,7 +281,7 @@ mod tests {
             .expect(1)
             .create();
         let approved_mock = server
-            .mock("POST", "/v1/cli-auth/token")
+            .mock("POST", "/v2/cli-auth/token")
             .match_body(mockito::Matcher::Json(
                 serde_json::json!({"device_code": "test-device-code"}),
             ))

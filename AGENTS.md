@@ -9,17 +9,21 @@
 ```
 src/
   main.rs               Entry point, CLI argument parsing (clap), command dispatch
-  auth.rs               Authentication config (load/save/resolve) + auth command (device flow via /v1/cli-auth/*)
+  auth.rs               Authentication config (load/save/resolve) + auth command (device flow via /v2/cli-auth/*)
   whoami.rs             Whoami command (auth check, team info)
-  apps.rs               Apps command (fetch, DB write)
+  apps.rs               Apps command (fetch, DB write to apps and app_envs)
   consumers.rs          Consumers command (paginated fetch, DB write)
-  endpoints.rs          Endpoints command (fetch, DB write)
+  consumer_groups.rs    Consumer groups command (paginated fetch, DB write)
+  endpoints.rs          Endpoints command (paginated fetch, DB write)
+  annotations.rs        Annotations command (paginated fetch, DB write)
+  alerts.rs             Alerts command (paginated fetch, DB write)
   metrics.rs            Metrics command (Arrow IPC or NDJSON streaming)
   request_logs.rs       Request logs command (Arrow IPC or NDJSON streaming)
-  request_details.rs    Request details command (single request fetch, DB write)
-  traces.rs             Traces command (Arrow IPC or NDJSON streaming)
+  spans.rs              Spans command, alias traces (Arrow IPC or NDJSON streaming)
+  request_details.rs    Request details command (single request fetch, JSON passthrough)
   sql.rs                SQL command (query DuckDB, output NDJSON)
-  utils.rs              Shared helpers (open DuckDB connection, check HTTP response)
+  reset_db.rs           Reset DB command (drop and recreate all tables)
+  utils.rs              Shared helpers (HTTP requests and errors, pagination, DuckDB table check and staging)
 npm/
   cli.js                Thin wrapper that spawns the native binary
   install.js            postinstall script that downloads the correct binary
@@ -43,16 +47,20 @@ skills/
 
 | Subcommand        | Data source                                             |
 | ----------------- | ------------------------------------------------------- |
-| `auth`            | `POST /v1/cli-auth/sessions`, `POST /v1/cli-auth/token` |
-| `whoami`          | `GET /v1/team`                                          |
-| `apps`            | `GET /v1/apps`                                          |
-| `consumers`       | `GET /v1/apps/{app_id}/consumers`                       |
-| `endpoints`       | `GET /v1/apps/{app_id}/endpoints`                       |
-| `metrics`         | `POST /v1/apps/{app_id}/metrics`                        |
-| `request-logs`    | `POST /v1/apps/{app_id}/request-logs`                   |
-| `traces`          | `POST /v1/apps/{app_id}/traces`                         |
-| `request-details` | `GET /v1/apps/{app_id}/request-logs/{request_uuid}`     |
+| `auth`            | `POST /v2/cli-auth/sessions`, `POST /v2/cli-auth/token` |
+| `whoami`          | `GET /v2/team`                                          |
+| `apps`            | `GET /v2/apps`                                          |
+| `consumers`       | `GET /v2/apps/{app_id}/consumers`                       |
+| `consumer-groups` | `GET /v2/apps/{app_id}/consumer-groups`                 |
+| `endpoints`       | `GET /v2/apps/{app_id}/endpoints`                       |
+| `annotations`     | `GET /v2/apps/{app_id}/annotations`                     |
+| `alerts`          | `GET /v2/apps/{app_id}/alerts`                          |
+| `metrics`         | `POST /v2/apps/{app_id}/metrics`                        |
+| `request-logs`    | `POST /v2/apps/{app_id}/request-logs`                   |
+| `spans`           | `POST /v2/apps/{app_id}/spans` (hidden alias `traces`)  |
+| `request-details` | `GET /v2/apps/{app_id}/request-logs/{request_uuid}`     |
 | `sql`             | Local DuckDB                                            |
+| `reset-db`        | Local DuckDB                                            |
 
 ## Authentication with API
 
@@ -97,7 +105,7 @@ Triggered by publishing a GitHub release. Two jobs:
 
 ### Module `run()` functions
 
-Each command module exposes a `pub fn run(...)` that does all the work: resolve auth, call the API, write output. The last parameter is `impl Write` (stdout in production, `Vec<u8>` in tests), except `auth::run`, which writes only to stderr and takes the `auth.json` path instead. Data goes to the writer (stdout), human messages and progress go to stderr.
+Each command module exposes a `pub fn run(...)` that does all the work: resolve auth, call the API, write output. The last parameter is `impl Write` (stdout in production, `Vec<u8>` in tests), except `auth::run` and `reset_db::run`, which write only to stderr; `auth::run` takes the `auth.json` path instead. Data goes to the writer (stdout), human messages and progress go to stderr.
 
 ### Error handling and exit codes
 
@@ -113,7 +121,13 @@ Exit code 2 comes from clap (usage errors). `check_response` in `utils.rs` centr
 
 ### HTTP conventions
 
-API requests use `api_get`/`api_post` helpers in `utils.rs`. API key is sent as the `Api-Key` header.
+API requests use `api_get`/`api_post` helpers in `utils.rs`. The API key is sent as a Bearer token.
+
+Query commands (`metrics`, `request-logs`, `spans`) must send an `Accept` header; without it the API returns a single page of JSON instead of a stream. They must also send explicit `fields` and `metrics`, because a database import fails on any column its table lacks.
+
+### DuckDB tables
+
+Never write `ALTER TABLE` migrations. Add the column to the table's `TableDefinition`, and add new tables to `reset_db.rs`.
 
 ## Tests
 
@@ -122,7 +136,7 @@ Inline `#[cfg(test)] mod tests` in each source file. Run with `cargo test`.
 - **Few, coarse-grained tests**: each command module typically has just two tests — `test_run_ndjson` and `test_run_with_db` — that call the module's `run()` function end-to-end with a mock HTTP server. Not many small unit tests.
 - **HTTP mocking**: `mockito` — tests register endpoints with canned responses and assert they were called.
 - **Output capture**: `run()` functions accept `impl Write`; tests pass a `Vec<u8>` buffer and assert on the NDJSON output. DB tests query the written rows instead.
-- **Shared helpers** in `utils::test_utils`: `temp_db()` (temp dir + DB path), `parse_ndjson()` (deserialize NDJSON from buffer).
+- **Shared helpers** in `utils::test_utils`: `temp_db()` (temp dir + DB path), `parse_ndjson()` (deserialize NDJSON from buffer), `query_is()` (matches exact query parameters, including repeated ones, which `mockito::Matcher::UrlEncoded` can't).
 - **CI** (`.github/workflows/tests.yaml`): `cargo fmt --check`, `cargo clippy`, `cargo llvm-cov`.
 
 ## Conventions

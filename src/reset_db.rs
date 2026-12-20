@@ -2,8 +2,10 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::utils::open_db;
-use crate::{apps, consumers, endpoints, metrics, request_details, request_logs, traces};
+use crate::utils::{ensure_table, open_db};
+use crate::{
+    alerts, annotations, apps, consumer_groups, consumers, endpoints, metrics, request_logs, spans,
+};
 
 pub fn run(db: &Path) -> Result<()> {
     let conn = open_db(db)?;
@@ -17,13 +19,20 @@ pub fn run(db: &Path) -> Result<()> {
         .collect();
     conn.execute_batch(&drops)?;
 
-    apps::ensure_apps_tables(&conn)?;
-    consumers::ensure_consumers_table(&conn)?;
-    endpoints::ensure_endpoints_table(&conn)?;
-    metrics::ensure_metrics_table(&conn)?;
-    request_logs::ensure_request_logs_table(&conn)?;
-    request_details::ensure_application_logs_table(&conn)?;
-    traces::ensure_spans_table(&conn)?;
+    for table in [
+        &apps::APPS_TABLE,
+        &apps::APP_ENVS_TABLE,
+        &consumers::CONSUMERS_TABLE,
+        &consumer_groups::CONSUMER_GROUPS_TABLE,
+        &endpoints::ENDPOINTS_TABLE,
+        &annotations::ANNOTATIONS_TABLE,
+        &alerts::ALERTS_TABLE,
+        &metrics::METRICS_TABLE,
+        &request_logs::REQUEST_LOGS_TABLE,
+        &spans::SPANS_TABLE,
+    ] {
+        ensure_table(&conn, table)?;
+    }
 
     eprintln!("Database reset: {}", db.display());
     Ok(())
@@ -57,9 +66,11 @@ mod tests {
         assert_eq!(
             tables,
             vec![
+                "alerts",
+                "annotations",
                 "app_envs",
-                "application_logs",
                 "apps",
+                "consumer_groups",
                 "consumers",
                 "endpoints",
                 "metrics",
