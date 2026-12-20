@@ -340,13 +340,13 @@ enum Command {
         /// Without --interval, rows are sorted by the first metric by default,
         /// ascending for apdex_score and descending otherwise. Can't be combined
         /// with --interval, where rows are ordered by time.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "interval")]
         sort_by: Option<String>,
 
         /// Sort direction (default: asc for apdex_score, desc otherwise)
         ///
         /// Without --sort-by, sorts by the first metric. Can't be combined with --interval.
-        #[arg(long, value_parser = ["asc", "desc"])]
+        #[arg(long, value_parser = ["asc", "desc"], conflicts_with = "interval")]
         sort_direction: Option<String>,
 
         /// Maximum number of rows to return, applied after sorting (default and maximum: 1,000,000)
