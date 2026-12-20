@@ -235,15 +235,15 @@ Fetch aggregated metrics for an app. Outputs NDJSON to stdout by default.
 | Metric                | Type              | Description                                                                         |
 | --------------------- | ----------------- | ----------------------------------------------------------------------------------- |
 | `requests`            | integer           | Total request count                                                                 |
-| `requests_per_minute` | float             | Requests per minute                                                                 |
+| `requests_per_minute` | float, nullable   | Requests per minute                                                                 |
 | `consumers`           | integer           | Number of distinct consumers                                                        |
 | `bytes_received`      | integer           | Total size of the request bodies, in bytes                                          |
 | `bytes_sent`          | integer           | Total size of the response bodies, in bytes                                         |
-| `request_size_avg`    | float, nullable   | Average request body size, in bytes; null if no sizes are stored                    |
-| `response_size_avg`   | float, nullable   | Average response body size, in bytes; null if no sizes are stored                   |
+| `request_size_avg`    | float, nullable   | Average request body size, in bytes                                                 |
+| `response_size_avg`   | float, nullable   | Average response body size, in bytes                                                |
 | `client_errors`       | integer           | 4xx errors, excluding those marked as expected                                      |
 | `server_errors`       | integer           | 5xx errors                                                                          |
-| `error_rate`          | float             | Ratio of client and server errors to all requests, excluding expected client errors |
+| `error_rate`          | float, nullable   | Ratio of client and server errors to all requests, excluding expected client errors |
 | `response_time_p50`   | integer, nullable | 50th percentile response time (ms)                                                  |
 | `response_time_p75`   | integer, nullable | 75th percentile response time (ms)                                                  |
 | `response_time_p90`   | integer, nullable | 90th percentile response time (ms)                                                  |
@@ -259,6 +259,8 @@ Fetch aggregated metrics for an app. Outputs NDJSON to stdout by default.
 | `memory_rss_mb_avg`   | float, nullable   | Average resident memory (RSS), in megabytes                                         |
 | `memory_rss_mb_min`   | float, nullable   | Minimum resident memory (RSS), in megabytes                                         |
 | `memory_rss_mb_max`   | float, nullable   | Maximum resident memory (RSS), in megabytes                                         |
+
+**Null values:** a nullable metric is null instead of 0 when there is no data to calculate it from: `error_rate`, `apdex_score` and the response time percentiles without requests, the average sizes without recorded body sizes, `requests_per_minute` for intervals that end before the environment first sent data, and CPU and memory metrics without samples. Counts are 0 in these cases.
 
 **CPU and memory metrics** come from one-minute averages of CPU usage and peaks of resident memory per instance. Averages are taken across instances, then across minutes; minimum and maximum across all instances and minutes. They can be queried alone or with request metrics, but then `env` is the only field to group by or filter on, and `--since` can be at most 31 days ago.
 
