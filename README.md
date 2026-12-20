@@ -99,25 +99,6 @@ For a full command reference, see [skills/apitally-cli/references/commands.md](s
 
 For DuckDB table schemas, see [skills/apitally-cli/references/duckdb_tables.md](skills/apitally-cli/references/duckdb_tables.md).
 
-## Upgrading from earlier versions
-
-The CLI now uses version 2 of the Apitally API. Changes to be aware of:
-
-- **Order and limits:** `request-logs` and `spans` return the newest rows first. `--limit` without sort options now returns the newest rows instead of the oldest. Use `--sort-direction asc` for the previous order, such as to read a trace from start to end.
-- **Time zones:** `metrics` intervals begin and end in UTC unless `--timezone` is given, instead of the system time zone. Timestamps without an offset are always read as UTC.
-- **Spans:** `traces` is now `spans`; `traces` still works as an alias. The span fields `start_time_ns` and `end_time_ns` are now `start_time` and `end_time`: ISO 8601 timestamps with nanoseconds in output and filters, and `TIMESTAMP_NS` columns (UTC) in DuckDB.
-- **Apps, environments and endpoints:** apps no longer have `client_id` and gain `target_response_time_ms`. Environments are identified by name, without numeric IDs, and `last_sync_at` is now `last_seen_at`. Endpoints are identified by method and path, without IDs, and gain their summary, description, exclusion, target response time and expected error status codes.
-- **Request details:** `request-details` outputs the API's response as is, including the consumer as an object, `request_body` and `response_body` as text, and the spans of the trace. It no longer has a `--db` option, and the `application_logs` table is no longer written. Use `request-logs` with a `request_uuid` filter and `spans` with a `trace_id` filter to store a request and its spans.
-- **New commands:** `consumer-groups`, `annotations` and `alerts`, and new list filters and `--limit` on `consumers` and `endpoints`. `metrics` gains sorting, `--limit`, `expected_error`, Apdex counts, request and response size averages, and CPU and memory metrics.
-
-Existing databases are updated automatically where possible: missing columns are added, and the `apps`, `app_envs`, `consumers`, `consumer_groups` and `endpoints` tables are recreated, as the next fetch restores their data. Commands that write to a table holding history with an older layout, such as `spans`, stop with an error. The old data stays readable with `sql`. To continue, either write to a new database file with `--db <new-path>`, which keeps the old file as it is, or reset the database and fetch the data again:
-
-```bash
-npx @apitally/cli reset-db --db <path>
-```
-
-A reset clears **all tables**, and data older than the retention period can no longer be fetched.
-
 ## Exit codes
 
 | Code | Meaning                                                 |
