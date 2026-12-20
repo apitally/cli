@@ -176,47 +176,6 @@ npx @apitally/cli request-details <app-id> <request-uuid>
 
 `request-details` has no `--db` option. To analyze the request in SQL, store it with `request-logs` and a `request_uuid` filter (no `--since` needed), and its spans with `spans` and a `trace_id` filter.
 
-### Correlate annotations and alerts with metrics
-
-Fetch hourly error rates and response times along with annotations and alerts for the same time range:
-
-```bash
-npx @apitally/cli metrics 1 --since 7d --metrics requests,error_rate,response_time_p95 \
-  --group-by env --interval PT1H --db
-npx @apitally/cli annotations 1 --since 7d --db
-npx @apitally/cli alerts 1 --since 7d --db
-```
-
-Compare metrics in the hours before and after each annotation. An annotation with a null `env` applies to all environments:
-
-```sql
-SELECT a.label, a.timestamp,
-       avg(m.error_rate) FILTER (WHERE m.period_start < a.timestamp) AS error_rate_before,
-       avg(m.error_rate) FILTER (WHERE m.period_start >= a.timestamp) AS error_rate_after,
-       avg(m.response_time_p95) FILTER (WHERE m.period_start < a.timestamp) AS p95_before,
-       avg(m.response_time_p95) FILTER (WHERE m.period_start >= a.timestamp) AS p95_after
-FROM annotations a
-JOIN metrics m ON m.app_id = a.app_id
-  AND (a.env IS NULL OR m.env = a.env)
-  AND m.period_start >= a.timestamp - INTERVAL 6 HOUR
-  AND m.period_start < a.timestamp + INTERVAL 6 HOUR
-WHERE a.app_id = 1 AND a.timestamp >= now() - INTERVAL 7 DAY
-GROUP BY a.label, a.timestamp
-ORDER BY a.timestamp;
-```
-
-List the metrics during each alert (ongoing alerts have a null `resolved_at`):
-
-```sql
-SELECT al.name, al.triggered_at, al.resolved_at, m.period_start, m.requests, m.error_rate
-FROM alerts al
-JOIN metrics m ON m.app_id = al.app_id AND m.env = al.env
-  AND m.period_end > al.triggered_at
-  AND m.period_start < coalesce(al.resolved_at, now())
-WHERE al.app_id = 1 AND al.triggered_at >= now() - INTERVAL 7 DAY
-ORDER BY al.triggered_at, m.period_start;
-```
-
 ### Discover slow spans and retrieve an ordered trace
 
 The examples below use app `1` and a sample trace ID; substitute IDs from your results. Fetch the 20 slowest spans of the last 24 hours (1,000,000 ns = 1 ms):
