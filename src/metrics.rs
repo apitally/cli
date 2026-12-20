@@ -8,7 +8,7 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, ArrowBodyReader, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table,
-    input_err, open_db, parse_string_list, resolve_relative_datetime, staging_insert_sql,
+    input_err, normalize_time_bound, open_db, parse_string_list, staging_insert_sql,
 };
 
 pub(crate) const METRICS_TABLE: TableDefinition = TableDefinition {
@@ -83,11 +83,11 @@ pub fn run(
     let metrics = parse_string_list(metrics)
         .map_err(|e| input_err(format!("invalid JSON for --metrics: {e}")))?;
     let mut body = serde_json::json!({
-        "since": resolve_relative_datetime(since),
+        "since": normalize_time_bound(since),
         "metrics": metrics,
     });
     if let Some(until) = until {
-        body["until"] = resolve_relative_datetime(until).into();
+        body["until"] = normalize_time_bound(until).into();
     }
     if let Some(interval) = interval {
         body["interval"] = interval.into();
@@ -287,7 +287,7 @@ mod tests {
             let mock = server
                 .mock("POST", "/v2/apps/1/metrics")
                 .match_body(Matcher::Json(json!({
-                    "since": "2025-01-01",
+                    "since": "P31D",
                     "metrics": ["apdex_score", "requests"],
                     "group_by": ["path"],
                     "sort_by": expected_sort,
@@ -296,7 +296,7 @@ mod tests {
                 .create();
             run(
                 1,
-                "2025-01-01",
+                "31d",
                 None,
                 r#"["apdex_score","requests"]"#,
                 None,

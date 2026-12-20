@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
-    TableDefinition, ensure_table, fetch_pages, open_db, resolve_relative_datetime, write_ndjson,
+    TableDefinition, ensure_table, fetch_pages, normalize_time_bound, open_db, write_ndjson,
 };
 
 pub(crate) const ANNOTATIONS_TABLE: TableDefinition = TableDefinition {
@@ -51,10 +51,10 @@ pub fn run(
     let url = format!("{api_base_url}/v2/apps/{app_id}/annotations");
     let mut query: Vec<(&str, String)> = envs.iter().map(|v| ("env", v.clone())).collect();
     if let Some(since) = since {
-        query.push(("since", resolve_relative_datetime(since)));
+        query.push(("since", normalize_time_bound(since)));
     }
     if let Some(until) = until {
-        query.push(("until", resolve_relative_datetime(until)));
+        query.push(("until", normalize_time_bound(until)));
     }
 
     let Some(db_path) = db else {

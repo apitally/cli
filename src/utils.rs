@@ -161,51 +161,24 @@ pub fn write_ndjson<T: Serialize>(mut writer: impl Write, rows: &[T]) -> Result<
     Ok(())
 }
 
-/// If `s` is a compact duration string (`<digits><m|h|d|w>`, e.g. `24h` or `7d`) or a simple
-/// ISO 8601 duration with a single month, week, day, hour or minute component (`P1M`, `P14D`,
-/// `-P2W`, `PT24H`, `PT30M`), returns the UTC instant that far in the past as RFC 3339. A month
-/// counts as 30 days. Otherwise returns `s` unchanged.
-pub fn resolve_relative_datetime(s: &str) -> String {
+/// Send durations as positive ISO 8601 values so the API counts back from the time of each request.
+pub fn normalize_time_bound(s: &str) -> String {
     let unsigned = s.strip_prefix('-').unwrap_or(s);
-    // Compact units are lowercase only, so that 3M (often meant as months) is not read as 3 minutes
-    let normalized = if unsigned.starts_with(['p', 'P']) {
-        unsigned.to_ascii_lowercase()
-    } else {
-        unsigned.to_owned()
-    };
-    let (designator, amount) = if let Some(amount) = normalized.strip_prefix("pt") {
-        ("pt", amount)
-    } else if let Some(amount) = normalized.strip_prefix('p') {
-        ("p", amount)
-    } else {
-        ("", normalized.as_str())
-    };
-    let Some(unit) = amount.bytes().last() else {
-        return s.to_owned();
-    };
-    let seconds_per_unit = match (designator, unit) {
-        ("" | "pt", b'm') => 60,
-        ("" | "pt", b'h') => 3600,
-        ("" | "p", b'd') => 86_400,
-        ("" | "p", b'w') => 604_800,
-        ("p", b'm') => 30 * 86_400,
-        _ => return s.to_owned(),
-    };
-    let prefix = &amount[..amount.len() - 1];
-    if prefix.is_empty() || !prefix.bytes().all(|c| c.is_ascii_digit()) {
+    if unsigned.starts_with(['P', 'p']) {
+        return unsigned.to_ascii_uppercase();
+    }
+    let digits = unsigned.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
         return s.to_owned();
     }
-    let Ok(n) = prefix.parse::<i64>() else {
-        return s.to_owned();
-    };
-    let Some(secs) = n.checked_mul(seconds_per_unit) else {
-        return s.to_owned();
-    };
-    let duration = chrono::Duration::seconds(secs);
-    let Some(dt) = chrono::Utc::now().checked_sub_signed(duration) else {
-        return s.to_owned();
-    };
-    dt.to_rfc3339()
+    let (amount, unit) = unsigned.split_at(digits);
+    match unit {
+        "m" => format!("PT{amount}M"),
+        "h" => format!("PT{amount}H"),
+        "d" => format!("P{amount}D"),
+        "w" => format!("P{amount}W"),
+        _ => s.to_owned(),
+    }
 }
 
 /// Parses a string as either a JSON array or a comma-separated list of strings.
@@ -435,39 +408,22 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_relative_datetime() {
-        assert_eq!(
-            resolve_relative_datetime("2025-01-01T00:00:00Z"),
-            "2025-01-01T00:00:00Z"
-        );
-
-        fn assert_approximately_now_minus(out: &str, expected_secs: i64) {
-            let t: chrono::DateTime<chrono::Utc> = out.parse().expect("parse rfc3339");
-            let ago = (chrono::Utc::now() - t).num_seconds();
-            assert!(
-                (ago - expected_secs).abs() <= 3,
-                "expected ~{expected_secs}s ago, got {ago}s ({out:?})"
-            );
+    fn test_normalize_time_bound() {
+        for (input, expected) in [
+            ("30m", "PT30M"),
+            ("2h", "PT2H"),
+            ("31d", "P31D"),
+            ("1w", "P1W"),
+            ("-2h", "PT2H"),
+            ("p14d", "P14D"),
+            ("-P14D", "P14D"),
+            ("-PT30M", "PT30M"),
+            ("-P3M", "P3M"),
+        ] {
+            assert_eq!(normalize_time_bound(input), expected);
         }
-
-        assert_approximately_now_minus(&resolve_relative_datetime("30m"), 30 * 60);
-        assert_approximately_now_minus(&resolve_relative_datetime("2h"), 2 * 3600);
-        assert_approximately_now_minus(&resolve_relative_datetime("3d"), 259_200);
-        assert_approximately_now_minus(&resolve_relative_datetime("1w"), 604_800);
-
-        assert_approximately_now_minus(&resolve_relative_datetime("P14D"), 14 * 86_400);
-        assert_approximately_now_minus(&resolve_relative_datetime("-P14D"), 14 * 86_400);
-        assert_approximately_now_minus(&resolve_relative_datetime("p14d"), 14 * 86_400);
-        assert_approximately_now_minus(&resolve_relative_datetime("-2h"), 2 * 3600);
-        assert_approximately_now_minus(&resolve_relative_datetime("PT24H"), 24 * 3600);
-        assert_approximately_now_minus(&resolve_relative_datetime("PT30M"), 30 * 60);
-        assert_approximately_now_minus(&resolve_relative_datetime("-PT30M"), 30 * 60);
-
-        assert_approximately_now_minus(&resolve_relative_datetime("P1M"), 30 * 86_400);
-        assert_approximately_now_minus(&resolve_relative_datetime("-P3M"), 90 * 86_400);
-
-        for unsupported in ["P1H", "PT1D", "TP1M", "T5M", "PP5M", "3M", "7D"] {
-            assert_eq!(resolve_relative_datetime(unsupported), unsupported);
+        for input in ["2025-01-01T00:00:00Z", "P1M", "PT24H", "3M", "7D"] {
+            assert_eq!(normalize_time_bound(input), input);
         }
     }
 

@@ -8,7 +8,7 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, ArrowBodyReader, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table,
-    input_err, open_db, parse_string_list, resolve_relative_datetime, staging_insert_sql,
+    input_err, normalize_time_bound, open_db, parse_string_list, staging_insert_sql,
 };
 
 const DEFAULT_FIELDS: [&str; 14] = [
@@ -90,10 +90,10 @@ pub fn run(
 
     let mut body = serde_json::json!({});
     if let Some(since) = since {
-        body["since"] = resolve_relative_datetime(since).into();
+        body["since"] = normalize_time_bound(since).into();
     }
     if let Some(until) = until {
-        body["until"] = resolve_relative_datetime(until).into();
+        body["until"] = normalize_time_bound(until).into();
     }
     body["fields"] = match fields {
         Some(fields) => parse_string_list(fields)

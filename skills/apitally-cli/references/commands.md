@@ -4,7 +4,7 @@ All commands except `sql` and `reset-db` accept `--api-key <key>` for authentica
 
 Commands that accept a `--db` flag use `~/.apitally/data.duckdb` as the default database path if no other path is specified. If the database file doesn't exist, it will be created (except for the `sql` command). See [DuckDB tables](duckdb_tables.md) for table schemas and how refetched data replaces stored rows.
 
-Datetime flags (e.g. `--since`, `--until`, `--requests-since`) accept ISO 8601 timestamps, compact relative durations (e.g. `30m`, `24h`, `7d`, `2w`), or ISO 8601 durations with a single component (e.g. `P1M`, `P14D`, `PT30M`; a month is 30 days). Timestamps without an offset are UTC.
+Datetime flags (e.g. `--since`, `--until`, `--requests-since`) accept ISO 8601 timestamps, compact relative durations (e.g. `30m`, `24h`, `7d`, `2w`), or ISO 8601 durations with a single component (e.g. `P1M`, `P14D`, `PT30M`; a month is 30 days). The API counts durations back from the time it receives the request. Timestamps without an offset are UTC.
 
 ## List commands
 
