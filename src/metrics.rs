@@ -7,8 +7,8 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
-    ARROW_MEDIA_TYPE, ArrowBodyReader, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table,
-    input_err, normalize_time_bound, open_db, parse_string_list, staging_insert_sql,
+    ARROW_MEDIA_TYPE, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table, input_err,
+    normalize_time_bound, open_db, parse_string_list, staging_insert_sql,
 };
 
 pub(crate) const METRICS_TABLE: TableDefinition = TableDefinition {
@@ -122,31 +122,25 @@ pub fn run(
     } else {
         NDJSON_MEDIA_TYPE
     };
-    let response = api_post(&url, &api_key, accept, &body)?;
+    let mut response = api_post(&url, &api_key, accept, &body)?;
 
     let Some((db_path, conn)) = &db else {
-        io::copy(&mut response.into_body().into_reader(), &mut writer)?;
+        io::copy(&mut response, &mut writer)?;
         return Ok(());
     };
     conn.register_table_function::<ArrowVTab>("arrow")?;
-    let reader = StreamReader::try_new(ArrowBodyReader(response.into_body().into_reader()), None)?;
+    let reader = StreamReader::try_new(response, None)?;
     let insert_sql =
         staging_insert_sql(conn, "metrics", "metrics_staging", &reader.schema(), app_id)?;
     conn.execute_batch("CREATE TEMPORARY TABLE metrics_staging AS SELECT * FROM metrics LIMIT 0")?;
 
     let mut total = 0usize;
-    eprint!(
-        "0 metrics rows written to table 'metrics' in {}...",
-        db_path.display()
-    );
+    eprint!("0 metrics rows fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!(
-            "\r{total} metrics rows written to table 'metrics' in {}...",
-            db_path.display()
-        );
+        eprint!("\r{total} metrics rows fetched...");
     }
 
     let delete_sql = if append {
@@ -159,7 +153,10 @@ pub fn run(
          INSERT INTO metrics BY NAME SELECT * FROM metrics_staging; \
          DROP TABLE metrics_staging;"
     ))?;
-    eprintln!("\nDone.");
+    eprintln!(
+        "\r{total} metrics rows written to table 'metrics' in {}.",
+        db_path.display()
+    );
     Ok(())
 }
 

@@ -14,7 +14,7 @@ Their filter flags can be repeated to match any of the values, such as `--env pr
 
 ## Filters
 
-`metrics`, `request-logs` and `spans` take `--filters` as a JSON array of filter objects with `field`, `op` and `value` keys, combined with AND. Operators by field type:
+`metrics`, `request-logs`, `application-logs` and `spans` take `--filters` as a JSON array of filter objects with `field`, `op` and `value` keys, combined with AND. Operators by field type:
 
 - **string**: `eq`, `neq`, `in`, `not_in`, `like`, `not_like`, `ilike`, `not_ilike`, `contains`, `not_contains`
 - **int**: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `not_in`
@@ -395,13 +395,73 @@ Get full details for a specific request identified by its UUID, in one call. Out
 - `logs`: application logs written while handling the request, oldest first, with `timestamp`, `level`, `logger`, `file`, `line` and `message`
 - `trace_id` and `spans`: the spans of the request's trace, oldest first, at most 1,000, with the same fields as [`spans`](#spans) returns with all fields selected
 
-This command has no `--db` option. To store a request in DuckDB, use `request-logs` with a `request_uuid` filter; to store its spans, use `spans` with a `trace_id` filter; for consumer attributes, use `consumers --db`. Application logs are only available in this command's output.
+This command has no `--db` option. To store a request in DuckDB, use `request-logs` with a `request_uuid` filter; to store its spans, use `spans` with a `trace_id` filter; for consumer attributes, use `consumers --db`; to store its application logs, use `application-logs` with a `request_uuid` filter.
 
 Example JSON output (shortened):
 
 <!-- prettier-ignore -->
 ```json
 {"request_uuid":"6aa45b84-35a3-4fb9-b5ae-30f514babdcd","timestamp":"2026-01-16T08:57:04.079Z","env":"prod","method":"POST","path":"/orders","url":"https://api.example.com/orders","status_code":500,"response_time_ms":185,"request_size_bytes":15,"response_size_bytes":34,"request_headers":[["Content-Type","application/json"]],"request_body":"{\"book_id\":201}","response_headers":[["Content-Type","application/json"]],"response_body":"{\"detail\":\"Internal Server Error\"}","client_ip":"203.0.113.67","client_country_iso_code":"US","custom_attributes":{"tenant":"acme"},"consumer":{"id":4518,"identifier":"bob@example.com","name":"Bob Miller","group":"Pro","attributes":{"region":"eu"}},"exception":{"type":"KeyError","message":"'price'","stacktrace":"Traceback (most recent call last): ...","sentry_event_id":null},"trace_id":"e251e75f07d36cc0d93186861bfc2109","logs":[{"timestamp":"2026-01-16T08:57:04.101Z","level":"ERROR","logger":"app.orders","file":"orders.py","line":42,"message":"Order failed"}],"spans":[{"trace_id":"e251e75f07d36cc0d93186861bfc2109","span_id":"9c4a1f0b6d2e7a35","parent_span_id":null,"env":"prod","name":"POST /orders","kind":"SERVER","status":"ERROR","start_time":"2026-01-16T08:57:04.079000000Z","end_time":"2026-01-16T08:57:04.264000000Z","duration_ns":185000000,"attributes":{"http.route":"/orders"},"events":[],"scope_name":"apitally","scope_version":"1.0.2"}]}
+```
+
+## `application-logs`
+
+```
+npx @apitally/cli application-logs <app-id> [--since <datetime>] \
+  [--until <datetime>] [--fields <json>] [--filters <json>] \
+  [--sort-by <field>] [--sort-direction <asc|desc>] \
+  [--sample <n|rate>] [--limit <n>] [--db [<path>]]
+```
+
+Fetch the application logs an app wrote while handling requests, across requests, newest first. Outputs NDJSON to stdout by default, with one log per row. A single request returns up to 1,000,000 logs as a stream; there are no pages.
+
+- `--since`: Log time, inclusive (ISO 8601 or relative duration); required unless a nonempty `request_uuid` filter uses `eq` or `in`
+- `--until`: Log time, exclusive; defaults to now, except for a `request_uuid` lookup without `--since`, which stays unbounded
+- `--fields`: Comma-separated list or JSON array of field names to include
+- `--filters`: JSON array of filter objects
+- `--sort-by`: Field to sort by: `timestamp` (default and only option)
+- `--sort-direction`: `desc` (default) or `asc`
+- `--sample`: Approximate sample size (positive integer, e.g. `1000`) or sample rate (float > 0 and <= 0.5, e.g. `0.1`)
+- `--limit`: Maximum number of logs, from 1 to 1,000,000 (default: 1,000,000), applied after sorting; without `--sort-direction`, these are the newest logs in the time range
+- `--db`: Write to `application_logs` table in DuckDB instead of outputting NDJSON to stdout
+
+Timestamps without timezone are treated as UTC.
+
+### Fields
+
+| Field          | Type                  | Default | Notes                                                             |
+| -------------- | --------------------- | ------- | ----------------------------------------------------------------- |
+| `timestamp`    | string (datetime)     | yes     | ISO 8601 UTC timestamp with millisecond precision                 |
+| `log_id`       | string (ID)           | yes     | 16-character lowercase hex                                        |
+| `request_uuid` | string (ID)           | yes     | Request during which the app wrote the log                        |
+| `trace_id`     | string (ID), nullable | yes     | 32-character lowercase hex; trace of the request                  |
+| `span_id`      | string (ID), nullable | yes     | 16-character lowercase hex; span in which the app wrote the log   |
+| `env`          | string                | yes     | Environment name                                                  |
+| `level`        | string, nullable      | yes     | Lowercase level as named by the language or framework (see below) |
+| `message`      | string                | yes     | Log message                                                       |
+| `logger`       | string, nullable      | no      | Logger name                                                       |
+| `file`         | string, nullable      | no      | File that wrote the log                                           |
+| `line`         | int, nullable         | no      | Line number in the file                                           |
+
+Default fields are included when `--fields` is omitted. Providing `--fields` replaces the defaults, but `timestamp`, `log_id` and `request_uuid` are always included. With `--db`, refetching replaces complete matching rows and sets omitted columns to `NULL`.
+
+Levels are not standardized: languages and frameworks name the same level differently, such as `warn` and `warning`, or `info` and `information`. Filter with `in` to match all variants, and group by `level` in SQL to see which ones an app uses.
+
+### Filters
+
+See [Filters](#filters). `timestamp` is a datetime field, `line` an int field, and `log_id`, `request_uuid`, `trace_id` and `span_id` are ID fields. `env`, `level`, `logger`, `file` and `message` are string fields. All fields except `timestamp`, `log_id`, `request_uuid`, `env` and `message` are nullable.
+
+```json
+[{"field":"message","op":"contains","value":"payment declined"}]
+[{"field":"level","op":"in","value":["warn","warning","error"]}]
+[{"field":"logger","op":"like","value":"app.orders%"}]
+[{"field":"request_uuid","op":"eq","value":"6aa45b84-35a3-4fb9-b5ae-30f514babdcd"}]
+```
+
+Example NDJSON output (without `--db`):
+
+```json
+{"timestamp":"2026-01-16T08:57:04.101Z","log_id":"5f0c2a9e71d4b386","request_uuid":"6aa45b84-35a3-4fb9-b5ae-30f514babdcd","trace_id":"e251e75f07d36cc0d93186861bfc2109","span_id":"9c4a1f0b6d2e7a35","env":"prod","level":"warning","message":"Book 201 is out of stock"}
 ```
 
 ## `spans`
@@ -484,9 +544,9 @@ Run a SQL query against a local DuckDB database. The query can be passed as an a
 
 - `--db`: Path to DuckDB database
 
-Available tables: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `spans`. See [duckdb_tables.md](duckdb_tables.md) for schemas.
+Available tables: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `application_logs`, `spans`. See [duckdb_tables.md](duckdb_tables.md) for schemas.
 
-**Important:** The database may contain data from previous sessions. Always filter queries by `app_id` and the current investigation scope: `timestamp` for request logs, `period_start`/`period_end` for metrics, `timestamp` for annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans.
+**Important:** The database may contain data from previous sessions. Always filter queries by `app_id` and the current investigation scope: `timestamp` for request logs and application logs, `period_start`/`period_end` for metrics, `timestamp` for annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans.
 
 DuckDB uses a [PostgreSQL-compatible SQL dialect](https://duckdb.org/docs/stable/sql/dialect/overview). `TIMESTAMPTZ` values are output, truncated, and cast to `DATE` in the system time zone. Use `timestamp AT TIME ZONE 'UTC'` for UTC. The span columns `start_time` and `end_time` are `TIMESTAMP_NS` values in UTC without an offset; compare them with UTC values, or convert them with `timezone('UTC', start_time)` before comparing with `TIMESTAMPTZ` values such as `now()`.
 
@@ -503,7 +563,7 @@ Example output:
 npx @apitally/cli reset-db [--db <path>]
 ```
 
-Drop all tables in the local DuckDB database and create the current ones: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs` and `spans`. Use this to clear all stored data and start fresh.
+Drop all tables in the local DuckDB database and create the current ones: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `application_logs` and `spans`. Use this to clear all stored data and start fresh.
 
 - `--db`: Path to DuckDB database
 
@@ -512,7 +572,7 @@ Drop all tables in the local DuckDB database and create the current ones: `apps`
 Before writing to a table, the CLI compares it with the current layout. Missing columns are added, keeping stored rows. A table with other differences, such as a renamed or retyped column, is handled as follows:
 
 - `apps`, `app_envs`, `consumers`, `consumer_groups` and `endpoints` hold only data the next fetch restores, so they are dropped and recreated automatically.
-- `metrics`, `request_logs`, `spans`, `annotations` and `alerts` hold history, so the command stops with exit code 4 and names the table. `sql` can still read the old data.
+- `metrics`, `request_logs`, `application_logs`, `spans`, `annotations` and `alerts` hold history, so the command stops with exit code 4 and names the table. `sql` can still read the old data.
 
 To continue, choose one of these options:
 

@@ -1,18 +1,19 @@
 ---
 name: apitally-cli
 description: >
-  Retrieve and investigate API metrics, request logs, traces, consumers, alerts and annotations
-  from Apitally via the CLI, store them in a local DuckDB database, and run SQL queries to
+  Retrieve and investigate API metrics, request logs, application logs, traces, consumers, alerts
+  and annotations from Apitally via the CLI, store them in a local DuckDB database, and run SQL queries to
   investigate issues or answer questions. Use when the user mentions Apitally, the Apitally CLI,
-  API metrics, request logs, traces, API consumers, alerts or annotations.
+  API metrics, request logs, application logs, traces, API consumers, alerts or annotations.
 ---
 
 # Apitally CLI
 
-The Apitally CLI retrieves data from [Apitally](https://apitally.io) and optionally stores it in a local DuckDB database for investigation with SQL. Three main data sources:
+The Apitally CLI retrieves data from [Apitally](https://apitally.io) and optionally stores it in a local DuckDB database for investigation with SQL. Four main data sources:
 
 - **Metrics** — pre-aggregated data (request counts, error rates, response time percentiles, Apdex, throughput, CPU and memory usage). Retention: **31 days** for intervals shorter than 30 minutes and for CPU and memory metrics, **13 months** at 30-minute intervals and longer.
 - **Request logs** - individual API requests with method, URL, status code, response time, consumer, headers, payloads, custom attributes, exceptions, and trace IDs. Retention: the plan's log retention period (**15 days** by default).
+- **Application logs** - log messages the app wrote while handling requests, with level, logger, file and line. Retention: the same as request logs. Availability depends on the SDK configuration.
 - **Spans** - individual operations of traces, such as database queries and external calls, with duration, status, attributes, and events. Retention: the same as request logs. Availability depends on ingestion and configuration.
 
 Supporting data: apps and environments, endpoints, consumers and consumer groups, and two kinds of events in time: **annotations** (e.g. releases) and **alerts** (triggered alert rules and failed liveness or health checks).
@@ -33,7 +34,7 @@ List results and SQL queries output NDJSON to stdout by default; `request-detail
 - **Consumer** — An API client or user tracked by Apitally, identified within an app by its `identifier`, a string set by the application (e.g. email, username). `name` is a display name (generated from the identifier unless set) and `group` an optional consumer group name. Request logs and metrics carry these as `consumer_identifier`, `consumer_name` and `consumer_group`, for selecting, filtering and grouping.
 - **Path vs URL** — `path` is the parameterized route template (e.g. `/users/{user_id}`), good for grouping by endpoint. `url` is the full request URL with actual values and query parameters (e.g. `https://api.example.com/users/123?limit=10`).
 - **Expected errors** — Client error status codes can be marked as expected per endpoint (`endpoints.expected_error_status_codes`). They don't count towards `client_errors` and `error_rate`; group or filter metrics by `expected_error` to see them.
-- **Application logs** — Server-side log entries emitted by application code during request handling. Only available in the `request-details` output as the `logs` field.
+- **Application logs** - Log messages the app wrote while handling a request, retrieved across requests through `application-logs` or embedded in `request-details` as the `logs` field. Each log belongs to a request (`request_uuid`) and, if traced, to a span (`trace_id`, `span_id`).
 - **Traces and spans** - Spans are OpenTelemetry units of work retrieved through `spans` or embedded in `request-details`. Identity is `(app_id, trace_id, span_id)`; parent links use `parent_span_id` within the same app and trace. Spans can exist without request logs. Multiple requests can share a trace.
 - **Annotations and alerts** — Annotations mark a point in time (`timestamp`), for one environment or all (`env` is null). Alerts have `triggered_at` and `resolved_at` (null while ongoing). Use both to explain changes in metrics.
 
@@ -51,12 +52,13 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 - `alerts <app-id> [--env <env>]... [--alert-rule-id <id>]... [--since <dt>] [--until <dt>] [--limit <n>] [--db [<path>]]` -- list alerts, newest first
 - `metrics <app-id> --since <dt> [--until <dt>] --metrics <json> [--interval <interval>] [--group-by <json>] [--filters <json>] [--timezone <tz>] [--sort-by <metric>] [--sort-direction <asc|desc>] [--limit <n>] [--db [<path>]] [--append]` -- fetch aggregated metrics
 - `request-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch request logs, newest first (max 1,000,000 rows at once)
-- `spans <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch individual spans, newest first
 - `request-details <app-id> <request-uuid>` -- fetch full details for a single request (headers, payloads, exception, consumer, application logs, and spans) as one JSON object
+- `application-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by timestamp] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch application logs across requests, newest first
+- `spans <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch individual spans, newest first
 - `sql "<query>" [--db <path>]` -- run SQL against local DuckDB
 - `reset-db [--db <path>]` -- drop and recreate all tables in local DuckDB
 
-`--since` is required for `metrics`, `request-logs` and `spans`. It can be omitted only for `request-logs` filtered by `request_uuid` and `spans` filtered by `trace_id` (with `eq` or `in`). Metrics with an interval shorter than 30 minutes are limited to the last 31 days. Datetimes without an offset are UTC.
+`--since` is required for `metrics`, `request-logs`, `application-logs` and `spans`. It can be omitted only for `request-logs` and `application-logs` filtered by `request_uuid` and `spans` filtered by `trace_id` (with `eq` or `in`). Metrics with an interval shorter than 30 minutes are limited to the last 31 days. Datetimes without an offset are UTC.
 
 ## Investigation Workflow
 
@@ -123,11 +125,13 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 
      Results are newest first by default, also with `--limit`. Use `--sort-direction asc` for the oldest first. `--fields` replaces the defaults.
 
+   - **Application logs** - for what the app logged: messages, warnings and errors across requests, or the requests that logged a given message. See the pattern below and the [full field/filter contract](references/commands.md#application-logs).
+
    - **Spans** - for slow database or external calls, instrumentation scopes, span errors, or events. Use `spans` to discover matching spans, then fetch discovered trace IDs without the discovery filters or sampling to inspect sibling spans. See the trace patterns below and the [full field/filter contract](references/commands.md#spans).
 
-   - **Combine sources** - start broad investigations with metrics, then drill into request logs or spans. Use `request-details` for the full single-request view, including application logs and the request's spans.
+   - **Combine sources** - start broad investigations with metrics, then drill into request logs, application logs or spans. Use `request-details` for the full single-request view, including application logs and the request's spans.
 
-5. **Query DuckDB** using `sql` - the database persists across fetches and sessions. Filter every query by `app_id` and the investigation scope: `period_start` for metrics, `timestamp` for request logs and annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans. Include relevant environment/endpoint filters. Otherwise, unrelated stored rows can change the answer.
+5. **Query DuckDB** using `sql` - the database persists across fetches and sessions. Filter every query by `app_id` and the investigation scope: `period_start` for metrics, `timestamp` for request logs, application logs and annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans. Include relevant environment/endpoint filters. Otherwise, unrelated stored rows can change the answer.
 
    ```
    npx @apitally/cli sql "SELECT method, path, status_code, COUNT(*) as n FROM request_logs WHERE app_id = <app-id> AND timestamp >= '<since>' AND status_code >= 400 GROUP BY ALL ORDER BY n DESC"
@@ -176,7 +180,32 @@ Then fetch everything about one of them with `request-details`: headers, bodies,
 npx @apitally/cli request-details <app-id> <request-uuid>
 ```
 
-`request-details` has no `--db` option. To analyze the request in SQL, store it with `request-logs` and a `request_uuid` filter (no `--since` needed), and its spans with `spans` and a `trace_id` filter.
+`request-details` has no `--db` option. To analyze the request in SQL, store it with `request-logs` and a `request_uuid` filter (no `--since` needed), its application logs with `application-logs` and the same filter, and its spans with `spans` and a `trace_id` filter.
+
+### Find requests that logged a message
+
+Fetch the application logs containing the message, then only the requests that logged them. A `request_uuid` filter takes at most 1,000 values; split larger sets across several fetches.
+
+```bash
+npx @apitally/cli application-logs 1 --since 24h \
+  --filters '[{"field":"message","op":"contains","value":"payment declined"}]' --db
+npx @apitally/cli sql "SELECT DISTINCT request_uuid FROM application_logs WHERE app_id = 1 AND timestamp >= now() - INTERVAL 1 DAY AND message ILIKE '%payment declined%'"
+npx @apitally/cli request-logs 1 \
+  --fields 'method,path,status_code,consumer_identifier' \
+  --filters '[{"field":"request_uuid","op":"in","value":["6aa45b84-35a3-4fb9-b5ae-30f514babdcd"]}]' --db
+```
+
+Join on **both app ID and request UUID**:
+
+```sql
+SELECT r.timestamp, r.method, r.path, r.status_code, r.consumer_identifier, a.message
+FROM application_logs a
+JOIN request_logs r ON r.app_id = a.app_id AND r.request_uuid = a.request_uuid
+WHERE a.app_id = 1
+  AND a.timestamp >= now() - INTERVAL 1 DAY
+  AND a.message ILIKE '%payment declined%'
+ORDER BY r.timestamp DESC;
+```
 
 ### Discover slow spans and retrieve an ordered trace
 

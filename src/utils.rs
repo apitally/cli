@@ -77,8 +77,8 @@ pub struct TableDefinition {
     pub refetchable: bool,
 }
 
-/// Creates the table if it doesn't exist and adds missing columns. A table with other differences is
-/// recreated if it is refetchable, and otherwise an error.
+/// Creates the table if it doesn't exist and adds missing columns. A table with other differences, including
+/// other unique keys, is recreated if it is refetchable, and otherwise an error.
 pub fn ensure_table(conn: &duckdb::Connection, table: &TableDefinition) -> Result<()> {
     let existing = table_columns(conn, table.name)?;
     if existing.is_empty() {
@@ -88,7 +88,9 @@ pub fn ensure_table(conn: &duckdb::Connection, table: &TableDefinition) -> Resul
     let expected_conn = duckdb::Connection::open_in_memory()?;
     expected_conn.execute_batch(table.create_sql)?;
     let expected = table_columns(&expected_conn, table.name)?;
-    if existing.iter().all(|column| expected.contains(column)) {
+    if existing.iter().all(|column| expected.contains(column))
+        && table_unique_keys(conn, table.name)? == table_unique_keys(&expected_conn, table.name)?
+    {
         for (name, data_type) in expected.iter().filter(|column| !existing.contains(column)) {
             conn.execute_batch(&format!(
                 "ALTER TABLE {} ADD COLUMN {} {data_type}",
@@ -149,6 +151,18 @@ fn table_columns(conn: &duckdb::Connection, table: &str) -> Result<Vec<(String, 
     Ok(columns)
 }
 
+fn table_unique_keys(conn: &duckdb::Connection, table: &str) -> Result<Vec<String>> {
+    let keys = conn
+        .prepare(
+            "SELECT constraint_column_names::VARCHAR FROM duckdb_constraints() \
+             WHERE database_name = current_database() AND schema_name = 'main' AND table_name = ? \
+             AND constraint_type IN ('UNIQUE', 'PRIMARY KEY') ORDER BY constraint_index",
+        )?
+        .query_map([table], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(keys)
+}
+
 fn quote_identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -192,6 +206,65 @@ pub fn parse_string_list(s: &str) -> Result<serde_json::Value> {
         .filter(|item| !item.is_empty())
         .collect();
     Ok(serde_json::json!(items))
+}
+
+/// Builds the request body of the request-logs, spans and application-logs queries.
+#[allow(clippy::too_many_arguments)]
+pub fn query_body(
+    since: Option<&str>,
+    until: Option<&str>,
+    fields: Option<&str>,
+    default_fields: &[&str],
+    filters: Option<&str>,
+    sort_by: Option<&str>,
+    sort_direction: Option<&str>,
+    sample: Option<&str>,
+    limit: Option<u64>,
+) -> Result<serde_json::Value> {
+    let mut body = serde_json::json!({});
+    if let Some(since) = since {
+        body["since"] = normalize_time_bound(since).into();
+    }
+    if let Some(until) = until {
+        body["until"] = normalize_time_bound(until).into();
+    }
+    body["fields"] = match fields {
+        Some(fields) => parse_string_list(fields)
+            .map_err(|e| input_err(format!("invalid JSON for --fields: {e}")))?,
+        None => default_fields.into(),
+    };
+    if let Some(filters) = filters {
+        let filters_value: serde_json::Value = serde_json::from_str(filters)
+            .map_err(|e| input_err(format!("invalid JSON for --filters: {e}")))?;
+        body["filters"] = filters_value;
+    }
+    if let Some(sort_by) = sort_by {
+        body["sort_by"]["field"] = sort_by.into();
+    }
+    if let Some(sort_direction) = sort_direction {
+        body["sort_by"]["direction"] = sort_direction.into();
+    }
+    if let Some(sample) = sample {
+        if let Ok(n) = sample.parse::<i64>() {
+            if n < 1 {
+                return Err(input_err("--sample as integer must be greater than 0"));
+            }
+            body["sample"] = serde_json::json!(n);
+        } else if let Ok(f) = sample.parse::<f64>() {
+            if !f.is_finite() || f <= 0.0 || f > 0.5 {
+                return Err(input_err(
+                    "--sample as float must be between 0 (exclusive) and 0.5 (inclusive)",
+                ));
+            }
+            body["sample"] = serde_json::json!(f);
+        } else {
+            return Err(input_err("--sample must be an integer or float"));
+        }
+    }
+    if let Some(limit) = limit {
+        body["limit"] = serde_json::json!(limit);
+    }
+    Ok(body)
 }
 
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
@@ -262,8 +335,8 @@ pub fn api_post(
     api_key: &str,
     accept: &str,
     body: &serde_json::Value,
-) -> Result<Response<Body>> {
-    send_with_retry(|| {
+) -> Result<impl io::Read> {
+    let response = send_with_retry(|| {
         ureq::post(url)
             .header("Authorization", format!("Bearer {api_key}"))
             .header("Accept", accept)
@@ -275,7 +348,8 @@ pub fn api_post(
             .build()
             .send_json(body)
             .map_err(|e| api_err(e.to_string()))
-    })
+    })?;
+    Ok(ApiBodyReader(response.into_body().into_reader()))
 }
 
 pub fn api_post_without_key(url: &str, body: &serde_json::Value) -> Result<Response<Body>> {
@@ -291,15 +365,14 @@ pub fn api_post_without_key(url: &str, body: &serde_json::Value) -> Result<Respo
     })
 }
 
-/// Arrow's `StreamReader` treats an `UnexpectedEof` error as the end of the stream, so an
-/// interrupted response is reported with a different error kind.
-pub struct ArrowBodyReader(pub BodyReader<'static>);
+struct ApiBodyReader(BodyReader<'static>);
 
-impl io::Read for ArrowBodyReader {
+impl io::Read for ApiBodyReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.read(buf).map_err(|e| match e.kind() {
-            io::ErrorKind::UnexpectedEof => io::Error::new(io::ErrorKind::ConnectionAborted, e),
-            _ => e,
+            io::ErrorKind::Interrupted => e,
+            // Arrow treats UnexpectedEof as a successful end of stream.
+            _ => io::Error::other(CliError::Api(e.to_string())),
         })
     }
 }
@@ -386,7 +459,7 @@ fn check_response(response: &mut Response<Body>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
     use super::*;
@@ -456,6 +529,24 @@ mod tests {
     }
 
     #[test]
+    fn test_query_body_input_errors() {
+        for (fields, filters, sample, message) in [
+            (Some("[invalid]"), None, None, "--fields"),
+            (None, Some("[invalid]"), None, "--filters"),
+            (None, None, Some("0"), "integer"),
+            (None, None, Some("0.0"), "float"),
+            (None, None, Some("0.6"), "float"),
+            (None, None, Some("NaN"), "float"),
+            (None, None, Some("many"), "integer or float"),
+        ] {
+            let err =
+                query_body(None, None, fields, &[], filters, None, None, sample, None).unwrap_err();
+            assert_eq!(crate::exit_code(&err), 4);
+            assert!(err.to_string().contains(message), "{err}");
+        }
+    }
+
+    #[test]
     fn test_check_response() {
         assert!(check_response(&mut resp(200)).is_ok());
 
@@ -488,19 +579,27 @@ mod tests {
     }
 
     #[test]
-    fn test_arrow_body_reader_interrupted_response() {
+    fn test_interrupted_query_response() {
+        use duckdb::arrow::ipc::reader::StreamReader;
+
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.read(&mut [0; 1024]).unwrap();
-            let head = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
-            stream.write_all(head).unwrap();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                BufReader::new(&stream).skip_until(b'}').unwrap();
+                let head = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+                stream.write_all(head).unwrap();
+            }
         });
-        let response = api_get(&url, "test-key", &[]).unwrap();
-        let reader = ArrowBodyReader(response.into_body().into_reader());
-        let err = io::read_to_string(reader).unwrap_err();
-        assert_ne!(err.kind(), io::ErrorKind::UnexpectedEof);
+        let body = serde_json::json!({});
+        let mut response = api_post(&url, "test-key", NDJSON_MEDIA_TYPE, &body).unwrap();
+        let err = io::copy(&mut response, &mut io::sink()).unwrap_err();
+        assert_eq!(crate::exit_code(&err.into()), 5);
+
+        let response = api_post(&url, "test-key", ARROW_MEDIA_TYPE, &body).unwrap();
+        let err = StreamReader::try_new(response, None).err().unwrap();
+        assert_eq!(crate::exit_code(&err.into()), 5);
     }
 }
 

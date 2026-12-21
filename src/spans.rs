@@ -11,8 +11,8 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
-    ARROW_MEDIA_TYPE, ArrowBodyReader, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table,
-    input_err, normalize_time_bound, open_db, parse_string_list, staging_insert_sql,
+    ARROW_MEDIA_TYPE, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table, open_db,
+    query_body, staging_insert_sql,
 };
 
 const DEFAULT_FIELDS: [&str; 10] = [
@@ -74,72 +74,37 @@ pub fn run(
         ensure_table(conn, &SPANS_TABLE)?;
     }
 
-    let mut body = serde_json::json!({});
-    if let Some(since) = since {
-        body["since"] = normalize_time_bound(since).into();
-    }
-    if let Some(until) = until {
-        body["until"] = normalize_time_bound(until).into();
-    }
-    body["fields"] = match fields {
-        Some(fields) => parse_string_list(fields)
-            .map_err(|e| input_err(format!("invalid JSON for --fields: {e}")))?,
-        None => DEFAULT_FIELDS.as_slice().into(),
-    };
-    if let Some(filters) = filters {
-        let filters_value: serde_json::Value = serde_json::from_str(filters)
-            .map_err(|e| input_err(format!("invalid JSON for --filters: {e}")))?;
-        body["filters"] = filters_value;
-    }
-    if let Some(sort_by) = sort_by {
-        body["sort_by"]["field"] = sort_by.into();
-    }
-    if let Some(sort_direction) = sort_direction {
-        body["sort_by"]["direction"] = sort_direction.into();
-    }
-    if let Some(sample) = sample {
-        if let Ok(n) = sample.parse::<i64>() {
-            if n < 1 {
-                return Err(input_err("--sample as integer must be greater than 0"));
-            }
-            body["sample"] = serde_json::json!(n);
-        } else if let Ok(f) = sample.parse::<f64>() {
-            if !f.is_finite() || f <= 0.0 || f > 0.5 {
-                return Err(input_err(
-                    "--sample as float must be between 0 (exclusive) and 0.5 (inclusive)",
-                ));
-            }
-            body["sample"] = serde_json::json!(f);
-        } else {
-            return Err(input_err("--sample must be an integer or float"));
-        }
-    }
-    if let Some(limit) = limit {
-        body["limit"] = serde_json::json!(limit);
-    }
+    let body = query_body(
+        since,
+        until,
+        fields,
+        &DEFAULT_FIELDS,
+        filters,
+        sort_by,
+        sort_direction,
+        sample,
+        limit,
+    )?;
     let url = format!("{api_base_url}/v2/apps/{app_id}/spans");
     let accept = if db.is_some() {
         ARROW_MEDIA_TYPE
     } else {
         NDJSON_MEDIA_TYPE
     };
-    let response = api_post(&url, &api_key, accept, &body)?;
+    let mut response = api_post(&url, &api_key, accept, &body)?;
 
     let Some((db_path, conn)) = &db else {
-        io::copy(&mut response.into_body().into_reader(), &mut writer)?;
+        io::copy(&mut response, &mut writer)?;
         return Ok(());
     };
     conn.register_table_function::<ArrowVTab>("arrow")?;
-    let reader = StreamReader::try_new(ArrowBodyReader(response.into_body().into_reader()), None)?;
+    let reader = StreamReader::try_new(response, None)?;
     let schema = schema_without_timezones(&reader.schema());
     let insert_sql = staging_insert_sql(conn, "spans", "spans_staging", &schema, app_id)?;
     conn.execute_batch("CREATE TEMPORARY TABLE spans_staging AS SELECT * FROM spans LIMIT 0")?;
 
     let mut total = 0usize;
-    eprint!(
-        "0 spans written to table 'spans' in {}...",
-        db_path.display()
-    );
+    eprint!("0 spans fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
@@ -158,17 +123,17 @@ pub fn run(
             .collect::<Result<_>>()?;
         let batch = RecordBatch::try_new(schema.clone(), columns)?;
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!(
-            "\r{total} spans written to table 'spans' in {}...",
-            db_path.display()
-        );
+        eprint!("\r{total} spans fetched...");
     }
 
     conn.execute_batch(
         "INSERT OR REPLACE INTO spans BY NAME SELECT * FROM spans_staging; \
          DROP TABLE spans_staging;",
     )?;
-    eprintln!("\nDone.");
+    eprintln!(
+        "\r{total} spans written to table 'spans' in {}.",
+        db_path.display()
+    );
     Ok(())
 }
 
@@ -199,6 +164,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::utils::parse_string_list;
     use crate::utils::test_utils::{parse_ndjson, temp_db};
 
     const ALL_FIELDS: &str = "trace_id,span_id,parent_span_id,env,name,kind,status,start_time,end_time,duration_ns,attributes,events,scope_name,scope_version";
@@ -316,38 +282,6 @@ mod tests {
             )
             .unwrap();
             mock.assert();
-        }
-    }
-
-    #[test]
-    fn test_run_input_errors() {
-        for (fields, filters, sample, message) in [
-            (Some("[invalid]"), None, None, "--fields"),
-            (None, Some("[invalid]"), None, "--filters"),
-            (None, None, Some("0"), "integer"),
-            (None, None, Some("0.0"), "float"),
-            (None, None, Some("0.6"), "float"),
-            (None, None, Some("NaN"), "float"),
-            (None, None, Some("many"), "integer or float"),
-        ] {
-            let err = run(
-                42,
-                None,
-                None,
-                fields,
-                filters,
-                None,
-                None,
-                sample,
-                None,
-                None,
-                Some("test-key"),
-                Some("http://127.0.0.1:1"),
-                Vec::new(),
-            )
-            .unwrap_err();
-            assert_eq!(crate::exit_code(&err), 4);
-            assert!(err.to_string().contains(message), "{err}");
         }
     }
 
