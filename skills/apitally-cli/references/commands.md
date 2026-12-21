@@ -546,7 +546,7 @@ Run a SQL query against a local DuckDB database. The query can be passed as an a
 
 Available tables: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `application_logs`, `spans`. See [duckdb_tables.md](duckdb_tables.md) for schemas.
 
-**Important:** The database may contain data from previous sessions. Always filter queries by `app_id` and the current investigation scope: `timestamp` for request logs and application logs, `period_start`/`period_end` for metrics, `timestamp` for annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans.
+**Important:** The database may contain data from previous sessions. Always filter queries by `app_id`. The `metrics` table only holds the app's latest metrics fetch (or fetches with `--append`), so don't filter it by time. Filter the other tables by the current investigation scope too: `timestamp` for request logs, application logs and annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans.
 
 DuckDB uses a [PostgreSQL-compatible SQL dialect](https://duckdb.org/docs/stable/sql/dialect/overview). `TIMESTAMPTZ` values are output, truncated, and cast to `DATE` in the system time zone. Use `timestamp AT TIME ZONE 'UTC'` for UTC. The span columns `start_time` and `end_time` are `TIMESTAMP_NS` values in UTC without an offset; compare them with UTC values, or convert them with `timezone('UTC', start_time)` before comparing with `TIMESTAMPTZ` values such as `now()`.
 

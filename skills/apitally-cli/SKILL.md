@@ -64,7 +64,7 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 
 1. **Identify the app** — run `npx @apitally/cli apps` to list apps and get their IDs. If there is more than one app, and the correct app can't be inferred from the user's messages, ask the user which app they mean. Use the app ID consistently for all commands and SQL `WHERE` conditions throughout the investigation.
 
-2. **Determine the time range** — check if the user specified a time range (e.g. "last 24 hours", "since Monday", a specific date). If not, default to the last 7 days. Use this time range consistently for `--requests-since` / `--since` / `--until` flags and SQL `WHERE` conditions throughout the investigation.
+2. **Determine the time range** — check if the user specified a time range (e.g. "last 24 hours", "since Monday", a specific date). If not, default to the last 7 days. Use this time range consistently for `--requests-since` / `--since` / `--until` flags and SQL `WHERE` conditions throughout the investigation, except for metrics (see step 5).
 
 3. **Fetch supporting data if needed** — skip unless you need endpoint discovery, consumer attributes or events in time.
    - **Endpoints**: use `endpoints` to discover available method/path combinations for filtering, their target response times and expected error status codes. Use `--method` and/or `--path` to filter (e.g. `--path '*users*'`).
@@ -131,7 +131,7 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 
    - **Combine sources** - start broad investigations with metrics, then drill into request logs, application logs or spans. Use `request-details` for the full single-request view, including application logs and the request's spans.
 
-5. **Query DuckDB** using `sql` - the database persists across fetches and sessions. Filter every query by `app_id` and the investigation scope: `period_start` for metrics, `timestamp` for request logs, application logs and annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans. Include relevant environment/endpoint filters. Otherwise, unrelated stored rows can change the answer.
+5. **Query DuckDB** using `sql` - the database persists across fetches and sessions. Filter every query by `app_id`. The `metrics` table only holds the app's latest metrics fetch (or fetches with `--append`), so don't filter it by time. Filter the other tables by the investigation scope too: `timestamp` for request logs, application logs and annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans. Include relevant environment/endpoint filters. Otherwise, unrelated stored rows can change the answer.
 
    ```
    npx @apitally/cli sql "SELECT method, path, status_code, COUNT(*) as n FROM request_logs WHERE app_id = <app-id> AND timestamp >= '<since>' AND status_code >= 400 GROUP BY ALL ORDER BY n DESC"
@@ -158,7 +158,6 @@ npx @apitally/cli metrics <app-id> --since "<since>" \
 SELECT method, path, status_code, sum(requests) as requests_sum
 FROM metrics
 WHERE app_id = <app-id>
-  AND period_start >= '<since>'
 GROUP BY method, path, status_code
 ORDER BY requests_sum DESC
 ```
