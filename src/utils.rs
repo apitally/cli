@@ -111,8 +111,7 @@ pub fn ensure_table(conn: &duckdb::Connection, table: &TableDefinition) -> Resul
     Err(input_err(format!(
         "the '{}' table in this database has a layout from an older version of the CLI.\n\n\
          To keep its data, use a new database file with --db <new-path>.\n\
-         Or run `apitally reset-db --db <path>` and fetch the data again. A reset clears ALL tables, \
-         and data older than the retention period can no longer be fetched.",
+         Or run `apitally reset-db --db <path>` and fetch the data again. A reset clears ALL tables.",
         table.name
     )))
 }
