@@ -104,10 +104,7 @@ pub fn run(
     conn.execute_batch("CREATE TEMPORARY TABLE spans_staging AS SELECT * FROM spans LIMIT 0")?;
 
     let mut total = 0usize;
-    eprint!(
-        "0 spans written to table 'spans' in {}...",
-        db_path.display()
-    );
+    eprint!("0 spans fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
@@ -126,17 +123,17 @@ pub fn run(
             .collect::<Result<_>>()?;
         let batch = RecordBatch::try_new(schema.clone(), columns)?;
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!(
-            "\r{total} spans written to table 'spans' in {}...",
-            db_path.display()
-        );
+        eprint!("\r{total} spans fetched...");
     }
 
     conn.execute_batch(
         "INSERT OR REPLACE INTO spans BY NAME SELECT * FROM spans_staging; \
          DROP TABLE spans_staging;",
     )?;
-    eprintln!("\nDone.");
+    eprintln!(
+        "\r{total} spans written to table 'spans' in {}.",
+        db_path.display()
+    );
     Ok(())
 }
 

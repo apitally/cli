@@ -135,18 +135,12 @@ pub fn run(
     conn.execute_batch("CREATE TEMPORARY TABLE metrics_staging AS SELECT * FROM metrics LIMIT 0")?;
 
     let mut total = 0usize;
-    eprint!(
-        "0 metrics rows written to table 'metrics' in {}...",
-        db_path.display()
-    );
+    eprint!("0 metrics rows fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!(
-            "\r{total} metrics rows written to table 'metrics' in {}...",
-            db_path.display()
-        );
+        eprint!("\r{total} metrics rows fetched...");
     }
 
     let delete_sql = if append {
@@ -159,7 +153,10 @@ pub fn run(
          INSERT INTO metrics BY NAME SELECT * FROM metrics_staging; \
          DROP TABLE metrics_staging;"
     ))?;
-    eprintln!("\nDone.");
+    eprintln!(
+        "\r{total} metrics rows written to table 'metrics' in {}.",
+        db_path.display()
+    );
     Ok(())
 }
 

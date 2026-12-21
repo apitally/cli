@@ -102,25 +102,22 @@ pub fn run(
     )?;
 
     let mut total = 0usize;
-    eprint!(
-        "0 application logs written to table 'application_logs' in {}...",
-        db_path.display()
-    );
+    eprint!("0 application logs fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!(
-            "\r{total} application logs written to table 'application_logs' in {}...",
-            db_path.display()
-        );
+        eprint!("\r{total} application logs fetched...");
     }
 
     conn.execute_batch(
         "INSERT OR REPLACE INTO application_logs BY NAME SELECT * FROM application_logs_staging; \
          DROP TABLE application_logs_staging;",
     )?;
-    eprintln!("\nDone.");
+    eprintln!(
+        "\r{total} application logs written to table 'application_logs' in {}.",
+        db_path.display()
+    );
     Ok(())
 }
 

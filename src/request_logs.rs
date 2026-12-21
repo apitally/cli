@@ -130,18 +130,12 @@ pub fn run(
     )?;
 
     let mut total = 0usize;
-    eprint!(
-        "0 request logs written to table 'request_logs' in {}...",
-        db_path.display()
-    );
+    eprint!("0 request logs fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!(
-            "\r{total} request logs written to table 'request_logs' in {}...",
-            db_path.display()
-        );
+        eprint!("\r{total} request logs fetched...");
     }
 
     conn.execute_batch(
@@ -152,7 +146,10 @@ pub fn run(
          ) FROM request_logs_staging; \
          DROP TABLE request_logs_staging;",
     )?;
-    eprintln!("\nDone.");
+    eprintln!(
+        "\r{total} request logs written to table 'request_logs' in {}.",
+        db_path.display()
+    );
     Ok(())
 }
 
