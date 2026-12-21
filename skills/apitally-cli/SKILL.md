@@ -184,7 +184,7 @@ npx @apitally/cli request-details <app-id> <request-uuid>
 
 ### Find requests that logged a message
 
-Fetch the application logs containing the message, then only the requests that logged them. A `request_uuid` filter needs no `--since` and takes at most 1,000 values; split larger sets across several fetches.
+Fetch the application logs containing the message, then only the requests that logged them. A `request_uuid` filter takes at most 1,000 values; split larger sets across several fetches.
 
 ```bash
 npx @apitally/cli application-logs 1 --since 24h \
