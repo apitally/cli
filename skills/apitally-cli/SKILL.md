@@ -184,17 +184,21 @@ npx @apitally/cli request-details <app-id> <request-uuid>
 
 ### Find requests that logged a message
 
-Fetch the application logs containing a message, and the request logs of the same time range, then join them on **both app ID and request UUID**:
+Fetch the application logs containing the message, then only the requests that logged them. A `request_uuid` filter needs no `--since` and takes at most 1,000 values; split larger sets across several fetches.
 
 ```bash
 npx @apitally/cli application-logs 1 --since 24h \
   --filters '[{"field":"message","op":"contains","value":"payment declined"}]' --db
-npx @apitally/cli request-logs 1 --since 24h \
-  --fields 'method,path,status_code,consumer_identifier' --db
+npx @apitally/cli sql "SELECT DISTINCT request_uuid FROM application_logs WHERE app_id = 1 AND timestamp >= now() - INTERVAL 1 DAY AND message ILIKE '%payment declined%'"
+npx @apitally/cli request-logs 1 \
+  --fields 'method,path,status_code,consumer_identifier' \
+  --filters '[{"field":"request_uuid","op":"in","value":["6aa45b84-35a3-4fb9-b5ae-30f514babdcd"]}]' --db
 ```
 
+Join on **both app ID and request UUID**:
+
 ```sql
-SELECT r.timestamp, r.method, r.path, r.status_code, r.consumer_identifier, a.level, a.message
+SELECT r.timestamp, r.method, r.path, r.status_code, r.consumer_identifier, a.message
 FROM application_logs a
 JOIN request_logs r ON r.app_id = a.app_id AND r.request_uuid = a.request_uuid
 WHERE a.app_id = 1
@@ -202,8 +206,6 @@ WHERE a.app_id = 1
   AND a.message ILIKE '%payment declined%'
 ORDER BY r.timestamp DESC;
 ```
-
-For many matching logs, fetch only their requests instead: collect the distinct `request_uuid` values and pass them to `request-logs` in an `in` filter (at most 1,000 per filter). To see which levels an app uses, group stored logs by `level`.
 
 ### Discover slow spans and retrieve an ordered trace
 
