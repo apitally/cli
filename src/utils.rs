@@ -65,6 +65,10 @@ pub fn resolve_db(db: Option<Option<PathBuf>>) -> Result<Option<PathBuf>> {
 }
 
 pub fn open_db(path: &Path) -> Result<duckdb::Connection> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("failed to create {}", dir.display()))?;
+    }
     duckdb::Connection::open(path)
         .with_context(|| format!("failed to open database {}", path.display()))
 }
