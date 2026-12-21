@@ -762,7 +762,7 @@ enum Command {
         db: Option<PathBuf>,
     },
 
-    /// Drop and recreate all tables in the local DuckDB database
+    /// Drop and recreate the CLI's tables in the local DuckDB database
     ResetDb {
         /// Path to DuckDB database file
         ///

@@ -56,7 +56,7 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 - `application-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by timestamp] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch application logs across requests, newest first
 - `spans <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch individual spans, newest first
 - `sql "<query>" [--db <path>]` -- run SQL against local DuckDB
-- `reset-db [--db <path>]` -- drop and recreate all tables in local DuckDB
+- `reset-db [--db <path>]` -- drop and recreate the CLI's tables in local DuckDB
 
 `--since` is required for `metrics`, `request-logs`, `application-logs` and `spans`. It can be omitted only for `request-logs` and `application-logs` filtered by `request_uuid` and `spans` filtered by `trace_id` (with `eq` or `in`). Metrics with an interval shorter than 30 minutes are limited to the last 31 days. Datetimes without an offset are UTC.
 
@@ -320,7 +320,7 @@ Metrics intervals begin and end in UTC unless `--timezone` is given.
 
 ## Tables From Older Versions
 
-If a command exits with code 4 and reports that a table has a layout from an older version of the CLI, the stored data is still readable with `sql`. Preserve it by writing to a new file with `--db <new-path>`, or obtain user permission to run `reset-db --db <path>` against the same file and refetch. A reset clears all tables, and data older than the retention period can't be fetched again. See [reset-db](references/commands.md#tables-from-older-versions).
+If a command exits with code 4 and reports that a table has a layout from an older version of the CLI, the stored data is still readable with `sql`. Preserve it by writing to a new file with `--db <new-path>`, or obtain user permission to run `reset-db --db <path>` against the same file and refetch. A reset clears all of the CLI's tables, and data older than the retention period can't be fetched again. See [reset-db](references/commands.md#tables-from-older-versions).
 
 ## Exit Codes
 

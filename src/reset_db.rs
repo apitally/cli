@@ -2,24 +2,15 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::utils::{ensure_table, open_db};
+use crate::utils::open_db;
 use crate::{
     alerts, annotations, application_logs, apps, consumer_groups, consumers, endpoints, metrics,
     request_logs, spans,
 };
 
 pub fn run(db: &Path) -> Result<()> {
-    let conn = open_db(db)?;
-    let tables: Vec<String> = conn
-        .prepare("SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'")?
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
-    let drops: String = tables
-        .iter()
-        .map(|t| format!("DROP TABLE \"{t}\";"))
-        .collect();
-    conn.execute_batch(&drops)?;
-
+    let mut conn = open_db(db)?;
+    let tx = conn.transaction()?;
     for table in [
         &apps::APPS_TABLE,
         &apps::APP_ENVS_TABLE,
@@ -33,8 +24,10 @@ pub fn run(db: &Path) -> Result<()> {
         &application_logs::APPLICATION_LOGS_TABLE,
         &spans::SPANS_TABLE,
     ] {
-        ensure_table(&conn, table)?;
+        tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", table.name))?;
+        tx.execute_batch(table.create_sql)?;
     }
+    tx.commit()?;
 
     eprintln!("Database reset: {}", db.display());
     Ok(())
@@ -49,10 +42,13 @@ mod tests {
     fn test_run() {
         let (_dir, db_path) = test_utils::temp_db();
 
-        // Seed with a pre-existing table and row
+        // Seed with a pre-existing table and row, and objects the CLI doesn't manage
         let conn = open_db(&db_path).unwrap();
-        conn.execute_batch("CREATE TABLE apps (app_id INTEGER); INSERT INTO apps VALUES (1);")
-            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE apps (app_id INTEGER); INSERT INTO apps VALUES (1);
+             CREATE TABLE notes (note VARCHAR); CREATE VIEW app_ids AS SELECT app_id FROM apps;",
+        )
+        .unwrap();
         drop(conn);
 
         run(&db_path).unwrap();
@@ -71,12 +67,14 @@ mod tests {
                 "alerts",
                 "annotations",
                 "app_envs",
+                "app_ids",
                 "application_logs",
                 "apps",
                 "consumer_groups",
                 "consumers",
                 "endpoints",
                 "metrics",
+                "notes",
                 "request_logs",
                 "spans"
             ]

@@ -563,7 +563,7 @@ Example output:
 npx @apitally/cli reset-db [--db <path>]
 ```
 
-Drop all tables in the local DuckDB database and create the current ones: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `application_logs` and `spans`. Use this to clear all stored data and start fresh.
+Drop the tables the CLI manages in the local DuckDB database and create them in their current layout: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `application_logs` and `spans`. Other tables and views are kept. Use this to clear all fetched data and start fresh.
 
 - `--db`: Path to DuckDB database
 
@@ -583,4 +583,4 @@ To continue, choose one of these options:
    npx @apitally/cli reset-db --db <path>
    ```
 
-   A reset clears **all** tables, and data older than the retention period can no longer be fetched.
+   A reset clears **all** of the CLI's tables, and data older than the retention period can no longer be fetched.
