@@ -5,7 +5,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
-use crate::utils::{TableDefinition, ensure_table, fetch_pages, open_db, write_ndjson};
+use crate::utils::{TableDefinition, ensure_table, fetch_pages, open_db, print_done, write_ndjson};
 
 pub(crate) const ENDPOINTS_TABLE: TableDefinition = TableDefinition {
     name: "endpoints",
@@ -54,14 +54,15 @@ pub fn run(
     query.extend(paths.iter().map(|v| ("path", v.clone())));
 
     let Some(db_path) = db else {
-        return fetch_pages(
+        fetch_pages(
             &url,
             &api_key,
             &query,
             limit,
             None,
             |endpoints: Vec<Endpoint>| write_ndjson(&mut writer, &endpoints),
-        );
+        )?;
+        return Ok(());
     };
     let conn = open_db(db_path)?;
     ensure_table(&conn, &ENDPOINTS_TABLE)?;
@@ -71,16 +72,12 @@ pub fn run(
             expected_error_status_codes
         ) VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS INTEGER[]))",
     )?;
-    let progress = format!(
-        "endpoints written to table 'endpoints' in {}",
-        db_path.display()
-    );
-    fetch_pages(
+    let total = fetch_pages(
         &url,
         &api_key,
         &query,
         limit,
-        Some(&progress),
+        Some("endpoints"),
         |endpoints: Vec<Endpoint>| {
             for endpoint in endpoints {
                 stmt.execute(duckdb::params![
@@ -96,7 +93,12 @@ pub fn run(
             }
             Ok(())
         },
-    )
+    )?;
+    print_done(format!(
+        "{total} endpoints written to table 'endpoints' in {}.",
+        db_path.display()
+    ));
+    Ok(())
 }
 
 #[cfg(test)]

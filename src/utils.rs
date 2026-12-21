@@ -280,8 +280,8 @@ struct Page<T> {
     next_token: Option<String>,
 }
 
-/// Fetches the pages of a list until the last page or until `limit` rows, and passes each page to `handle_page`.
-/// With a `progress` message, prints the running row count followed by the message.
+/// Fetches the pages of a list until the last page or until `limit` rows, passes each page to `handle_page`, and
+/// returns the number of rows. With a `progress` noun such as "consumers", shows the running row count.
 pub fn fetch_pages<T: DeserializeOwned>(
     url: &str,
     api_key: &str,
@@ -289,7 +289,7 @@ pub fn fetch_pages<T: DeserializeOwned>(
     limit: Option<u64>,
     progress: Option<&str>,
     mut handle_page: impl FnMut(Vec<T>) -> Result<()>,
-) -> Result<()> {
+) -> Result<u64> {
     let mut total = 0;
     let mut next_token = None;
     loop {
@@ -303,18 +303,28 @@ pub fn fetch_pages<T: DeserializeOwned>(
         let page: Page<T> = response.body_mut().read_json()?;
         total += page.data.len() as u64;
         handle_page(page.data)?;
-        if let Some(message) = progress {
-            eprint!("\r{total} {message}...");
+        if let Some(noun) = progress {
+            print_progress(format!("{total} {noun} fetched..."));
         }
         match page.next_token {
             Some(token) if limit.is_none_or(|limit| total < limit) => next_token = Some(token),
             _ => break,
         }
     }
-    if progress.is_some() {
-        eprintln!("\nDone.");
+    Ok(total)
+}
+
+/// Replaces the progress line on stderr, which is only shown in a terminal.
+pub fn print_progress(message: impl std::fmt::Display) {
+    if io::stderr().is_terminal() {
+        eprint!("\r\x1b[K{message}");
     }
-    Ok(())
+}
+
+/// Replaces the progress line on stderr with a final message.
+pub fn print_done(message: impl std::fmt::Display) {
+    print_progress("");
+    eprintln!("{message}");
 }
 
 pub fn api_get(url: &str, api_key: &str, query: &[(&str, String)]) -> Result<Response<Body>> {

@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
-    TableDefinition, ensure_table, fetch_pages, normalize_time_bound, open_db, write_ndjson,
+    TableDefinition, ensure_table, fetch_pages, normalize_time_bound, open_db, print_done,
+    write_ndjson,
 };
 
 pub(crate) const CONSUMERS_TABLE: TableDefinition = TableDefinition {
@@ -62,14 +63,15 @@ pub fn run(
     }
 
     let Some(db_path) = db else {
-        return fetch_pages(
+        fetch_pages(
             &url,
             &api_key,
             &query,
             limit,
             None,
             |consumers: Vec<Consumer>| write_ndjson(&mut writer, &consumers),
-        );
+        )?;
+        return Ok(());
     };
     let conn = open_db(db_path)?;
     ensure_table(&conn, &CONSUMERS_TABLE)?;
@@ -78,16 +80,12 @@ pub fn run(
             app_id, consumer_id, identifier, name, \"group\", attributes, created_at, last_request_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
-    let progress = format!(
-        "consumers written to table 'consumers' in {}",
-        db_path.display()
-    );
-    fetch_pages(
+    let total = fetch_pages(
         &url,
         &api_key,
         &query,
         limit,
-        Some(&progress),
+        Some("consumers"),
         |consumers: Vec<Consumer>| {
             for consumer in consumers {
                 stmt.execute(duckdb::params![
@@ -103,7 +101,12 @@ pub fn run(
             }
             Ok(())
         },
-    )
+    )?;
+    print_done(format!(
+        "{total} consumers written to table 'consumers' in {}.",
+        db_path.display()
+    ));
+    Ok(())
 }
 
 #[cfg(test)]
