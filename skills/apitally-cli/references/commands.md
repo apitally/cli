@@ -260,7 +260,7 @@ Fetch aggregated metrics for an app. Outputs NDJSON to stdout by default.
 | `memory_rss_mb_min`   | float, nullable   | Minimum resident memory (RSS), in megabytes                                         |
 | `memory_rss_mb_max`   | float, nullable   | Maximum resident memory (RSS), in megabytes                                         |
 
-**Null values:** a nullable metric is null instead of 0 when there is no data to calculate it from: `error_rate`, `apdex_score` and the response time percentiles without requests, the average sizes without recorded body sizes, `requests_per_minute` for intervals that end before the environment first sent data, and CPU and memory metrics without samples. Counts are 0 in these cases.
+**Null values:** a nullable metric is null instead of 0 when there is no data to calculate it from: `error_rate`, `apdex_score` and the response time percentiles without requests, the average sizes without recorded body sizes, `requests_per_minute` for intervals that end before the environment first sent data, and CPU and memory metrics without samples. Counts are 0 in these cases. Combinations and intervals without any data are left out.
 
 **CPU and memory metrics** come from one-minute averages of CPU usage and peaks of resident memory per instance. Averages are taken across instances, then across minutes; minimum and maximum across all instances and minutes. They can be queried alone or with request metrics, but then `env` is the only field to group by or filter on, and `--since` can be at most 31 days ago.
 
@@ -401,7 +401,7 @@ Example JSON output (shortened):
 
 <!-- prettier-ignore -->
 ```json
-{"request_uuid":"6aa45b84-35a3-4fb9-b5ae-30f514babdcd","timestamp":"2026-01-16T08:57:04.079Z","env":"prod","method":"POST","path":"/orders","url":"https://api.example.com/orders","status_code":500,"response_time_ms":185,"request_size_bytes":15,"response_size_bytes":34,"request_headers":[["Content-Type","application/json"]],"request_body":"{\"book_id\":201}","response_headers":[["Content-Type","application/json"]],"response_body":"{\"detail\":\"Internal Server Error\"}","client_ip":"203.0.113.67","client_country_iso_code":"US","custom_attributes":{"tenant":"acme"},"consumer":{"id":4518,"identifier":"bob@example.com","name":"Bob Miller","group":"Pro","attributes":{"region":"eu"}},"exception":{"type":"KeyError","message":"'price'","stacktrace":"Traceback (most recent call last): ...","sentry_event_id":null},"trace_id":"e251e75f07d36cc0d93186861bfc2109","logs":[{"timestamp":"2026-01-16T08:57:04.101Z","level":"ERROR","logger":"app.orders","file":"orders.py","line":42,"message":"Order failed"}],"spans":[{"trace_id":"e251e75f07d36cc0d93186861bfc2109","span_id":"9c4a1f0b6d2e7a35","parent_span_id":null,"env":"prod","name":"POST /orders","kind":"SERVER","status":"ERROR","start_time":"2026-01-16T08:57:04.079000000Z","end_time":"2026-01-16T08:57:04.264000000Z","duration_ns":185000000,"attributes":{"http.route":"/orders"},"events":[],"scope_name":"apitally","scope_version":"1.0.2"}]}
+{"request_uuid":"6aa45b84-35a3-4fb9-b5ae-30f514babdcd","timestamp":"2026-01-16T08:57:04.079000Z","env":"prod","method":"POST","path":"/orders","url":"https://api.example.com/orders","status_code":500,"response_time_ms":185,"request_size_bytes":15,"response_size_bytes":34,"request_headers":[["Content-Type","application/json"]],"request_body":"{\"book_id\":201}","response_headers":[["Content-Type","application/json"]],"response_body":"{\"detail\":\"Internal Server Error\"}","client_ip":"203.0.113.67","client_country_iso_code":"US","custom_attributes":{"tenant":"acme"},"consumer":{"id":4518,"identifier":"bob@example.com","name":"Bob Miller","group":"Pro","attributes":{"region":"eu"}},"exception":{"type":"KeyError","message":"'price'","stacktrace":"Traceback (most recent call last): ...","sentry_event_id":null},"trace_id":"e251e75f07d36cc0d93186861bfc2109","logs":[{"timestamp":"2026-01-16T08:57:04.101000Z","level":"ERROR","logger":"app.orders","file":"orders.py","line":42,"message":"Order failed"}],"spans":[{"trace_id":"e251e75f07d36cc0d93186861bfc2109","span_id":"9c4a1f0b6d2e7a35","parent_span_id":null,"env":"prod","name":"POST /orders","kind":"SERVER","status":"ERROR","start_time":"2026-01-16T08:57:04.079000000Z","end_time":"2026-01-16T08:57:04.264000000Z","duration_ns":185000000,"attributes":{"http.route":"/orders"},"events":[],"scope_name":"apitally","scope_version":"1.0.2"}]}
 ```
 
 ## `application-logs`
@@ -546,7 +546,7 @@ Run a SQL query against a local DuckDB database. The query can be passed as an a
 
 Available tables: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `application_logs`, `spans`. See [duckdb_tables.md](duckdb_tables.md) for schemas.
 
-**Important:** The database may contain data from previous sessions. Always filter queries by `app_id` and the current investigation scope: `timestamp` for request logs and application logs, `period_start`/`period_end` for metrics, `timestamp` for annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans.
+**Important:** The database keeps data across fetches and sessions, so filter every query by `app_id` and the time range.
 
 DuckDB uses a [PostgreSQL-compatible SQL dialect](https://duckdb.org/docs/stable/sql/dialect/overview). `TIMESTAMPTZ` values are output, truncated, and cast to `DATE` in the system time zone. Use `timestamp AT TIME ZONE 'UTC'` for UTC. The span columns `start_time` and `end_time` are `TIMESTAMP_NS` values in UTC without an offset; compare them with UTC values, or convert them with `timezone('UTC', start_time)` before comparing with `TIMESTAMPTZ` values such as `now()`.
 
@@ -563,7 +563,7 @@ Example output:
 npx @apitally/cli reset-db [--db <path>]
 ```
 
-Drop all tables in the local DuckDB database and create the current ones: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `application_logs` and `spans`. Use this to clear all stored data and start fresh.
+Drop the tables the CLI manages in the local DuckDB database and create them in their current layout: `apps`, `app_envs`, `consumers`, `consumer_groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request_logs`, `application_logs` and `spans`. Other tables and views are kept. Use this to clear all fetched data and start fresh.
 
 - `--db`: Path to DuckDB database
 
@@ -583,4 +583,4 @@ To continue, choose one of these options:
    npx @apitally/cli reset-db --db <path>
    ```
 
-   A reset clears **all** tables, and data older than the retention period can no longer be fetched.
+   A reset clears **all** of the CLI's tables.

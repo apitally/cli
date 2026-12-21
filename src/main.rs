@@ -33,7 +33,12 @@ struct Cli {
 #[derive(clap::Args)]
 struct ApiArgs {
     /// API key for authentication
-    #[arg(long, env = "APITALLY_API_KEY", help_heading = "Authentication")]
+    #[arg(
+        long,
+        env = "APITALLY_API_KEY",
+        hide_env_values = true,
+        help_heading = "Authentication"
+    )]
     api_key: Option<String>,
 
     /// Base URL for the Apitally API
@@ -349,7 +354,7 @@ enum Command {
         sort_direction: Option<String>,
 
         /// Maximum number of rows to return, applied after sorting (default and maximum: 1,000,000)
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
         limit: Option<u64>,
 
         #[command(flatten)]
@@ -475,7 +480,7 @@ enum Command {
         ///
         /// Applied after sorting. Without --sort-by or --sort-direction, these are
         /// the newest rows in the time range.
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
         limit: Option<u64>,
 
         #[command(flatten)]
@@ -603,7 +608,7 @@ enum Command {
         ///
         /// Applied after sorting. Without --sort-direction, these are the newest
         /// logs in the time range.
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
         limit: Option<u64>,
 
         #[command(flatten)]
@@ -734,7 +739,7 @@ enum Command {
         ///
         /// Applied after sorting. Without --sort-by or --sort-direction, these are
         /// the newest spans in the time range.
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
         limit: Option<u64>,
 
         #[command(flatten)]
@@ -757,7 +762,7 @@ enum Command {
         db: Option<PathBuf>,
     },
 
-    /// Drop and recreate all tables in the local DuckDB database
+    /// Drop and recreate the CLI's tables in the local DuckDB database
     ResetDb {
         /// Path to DuckDB database file
         ///
@@ -770,9 +775,24 @@ enum Command {
 fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
-        eprintln!("{} {err:#}", utils::ansi("1;31", "error:"));
+        // The reader of stdout stopped early, e.g. `| head`, which is not a failure.
+        if is_broken_pipe(&err) {
+            std::process::exit(0);
+        }
+        utils::print_message(format!("{} {err:#}", utils::ansi("1;31", "error:")));
         std::process::exit(exit_code(&err));
     }
+}
+
+fn is_broken_pipe(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        // serde_json::Error doesn't have the io::Error it wraps in its source chain.
+        let kind = cause
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind)
+            .or_else(|| cause.downcast_ref::<serde_json::Error>()?.io_error_kind());
+        kind == Some(std::io::ErrorKind::BrokenPipe)
+    })
 }
 
 fn exit_code(err: &anyhow::Error) -> i32 {
@@ -1065,6 +1085,25 @@ mod tests {
         // Non-CliError falls back to 1
         assert_eq!(exit_code(&anyhow::anyhow!("generic")), 1);
         assert_eq!(exit_code(&std::io::Error::other("write failed").into()), 1);
+    }
+
+    #[test]
+    fn test_is_broken_pipe() {
+        struct ClosedPipe;
+        impl std::io::Write for ClosedPipe {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let io_err = std::io::Write::write_all(&mut ClosedPipe, b"row").unwrap_err();
+        assert!(is_broken_pipe(&io_err.into()));
+        let json_err = serde_json::to_writer(ClosedPipe, "row").unwrap_err();
+        assert!(is_broken_pipe(&json_err.into()));
+        assert!(!is_broken_pipe(&utils::api_err("test")));
     }
 
     #[test]

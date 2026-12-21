@@ -8,7 +8,8 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table, input_err,
-    normalize_time_bound, open_db, parse_string_list, staging_insert_sql,
+    normalize_time_bound, open_db, parse_string_list, print_message, print_progress,
+    staging_insert_sql,
 };
 
 pub(crate) const METRICS_TABLE: TableDefinition = TableDefinition {
@@ -135,12 +136,12 @@ pub fn run(
     conn.execute_batch("CREATE TEMPORARY TABLE metrics_staging AS SELECT * FROM metrics LIMIT 0")?;
 
     let mut total = 0usize;
-    eprint!("0 metrics rows fetched...");
+    print_progress("0 metrics rows fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!("\r{total} metrics rows fetched...");
+        print_progress(format!("{total} metrics rows fetched..."));
     }
 
     let delete_sql = if append {
@@ -153,10 +154,10 @@ pub fn run(
          INSERT INTO metrics BY NAME SELECT * FROM metrics_staging; \
          DROP TABLE metrics_staging;"
     ))?;
-    eprintln!(
-        "\r{total} metrics rows written to table 'metrics' in {}.",
+    print_message(format!(
+        "{total} metrics rows written to table 'metrics' in {}.",
         db_path.display()
-    );
+    ));
     Ok(())
 }
 

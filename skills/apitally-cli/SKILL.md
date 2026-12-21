@@ -26,7 +26,7 @@ npx @apitally/cli <command> [--api-key <key>]
 
 A team-scoped API key is required to use the CLI. The `auth` command saves an API key to `~/.apitally/auth.json`, which is then used by all subsequent commands unless overridden by the `--api-key` flag. If a command exits with code 3 and the error is about the API key, ask the user to run `npx @apitally/cli auth`, then continue.
 
-List results and SQL queries output NDJSON to stdout by default; `request-details` and `whoami` output one JSON object. With `--db`, fetching commands write to DuckDB instead (`~/.apitally/data.duckdb` by default), enabling queries via `sql`.
+List results and SQL queries output NDJSON to stdout by default; `request-details` and `whoami` output one JSON object. With `--db`, fetching commands write to DuckDB instead (`~/.apitally/data.duckdb` by default), enabling queries via `sql`. Commands that use the same database file can't run in parallel; run them one after another.
 
 ## Key Concepts
 
@@ -56,7 +56,7 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 - `application-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by timestamp] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch application logs across requests, newest first
 - `spans <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch individual spans, newest first
 - `sql "<query>" [--db <path>]` -- run SQL against local DuckDB
-- `reset-db [--db <path>]` -- drop and recreate all tables in local DuckDB
+- `reset-db [--db <path>]` -- drop and recreate the CLI's tables in local DuckDB
 
 `--since` is required for `metrics`, `request-logs`, `application-logs` and `spans`. It can be omitted only for `request-logs` and `application-logs` filtered by `request_uuid` and `spans` filtered by `trace_id` (with `eq` or `in`). Metrics with an interval shorter than 30 minutes are limited to the last 31 days. Datetimes without an offset are UTC.
 
@@ -131,7 +131,7 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 
    - **Combine sources** - start broad investigations with metrics, then drill into request logs, application logs or spans. Use `request-details` for the full single-request view, including application logs and the request's spans.
 
-5. **Query DuckDB** using `sql` - the database persists across fetches and sessions. Filter every query by `app_id` and the investigation scope: `period_start` for metrics, `timestamp` for request logs, application logs and annotations, `triggered_at` for alerts, and exact `trace_id` values or `start_time` bounds for spans. Include relevant environment/endpoint filters. Otherwise, unrelated stored rows can change the answer.
+5. **Query DuckDB** using `sql`. The database keeps data across fetches and sessions, so filter every query by `app_id` and the time range.
 
    ```
    npx @apitally/cli sql "SELECT method, path, status_code, COUNT(*) as n FROM request_logs WHERE app_id = <app-id> AND timestamp >= '<since>' AND status_code >= 400 GROUP BY ALL ORDER BY n DESC"
@@ -316,11 +316,11 @@ GROUP BY day ORDER BY day
 
 The span columns `start_time` and `end_time` are `TIMESTAMP_NS`: UTC with nanosecond precision, output without an offset. Compare them with UTC timestamps (`start_time >= '2026-01-01 00:00:00'`), or convert them with `timezone('UTC', start_time)` before comparing with `TIMESTAMPTZ` values such as `now()` or `request_logs.timestamp`. `epoch_ns(start_time)` returns the exact nanoseconds.
 
-Metrics intervals begin and end in UTC unless `--timezone` is given.
+Metrics intervals begin and end in UTC unless `--timezone` is given. The earliest `period_start` can be exactly `--since`, so a relative condition such as `period_start >= now() - INTERVAL 7 DAY`, evaluated after the fetch, can leave out those rows (without `--interval`, that's every row).
 
 ## Tables From Older Versions
 
-If a command exits with code 4 and reports that a table has a layout from an older version of the CLI, the stored data is still readable with `sql`. Preserve it by writing to a new file with `--db <new-path>`, or obtain user permission to run `reset-db --db <path>` against the same file and refetch. A reset clears all tables, and data older than the retention period can't be fetched again. See [reset-db](references/commands.md#tables-from-older-versions).
+If a command exits with code 4 and reports that a table has a layout from an older version of the CLI, the stored data is still readable with `sql`. Preserve it by writing to a new file with `--db <new-path>`, or obtain user permission to run `reset-db --db <path>` against the same file and refetch. A reset clears all of the CLI's tables. See [reset-db](references/commands.md#tables-from-older-versions).
 
 ## Exit Codes
 

@@ -23,7 +23,7 @@ src/
   application_logs.rs   Application logs command (Arrow IPC or NDJSON streaming)
   spans.rs              Spans command, alias traces (Arrow IPC or NDJSON streaming)
   sql.rs                SQL command (query DuckDB, output NDJSON)
-  reset_db.rs           Reset DB command (drop and recreate all tables)
+  reset_db.rs           Reset DB command (drop and recreate the CLI's tables)
   utils.rs              Shared helpers (HTTP requests and errors, pagination, query request bodies, DuckDB table check and staging)
 npm/
   cli.js                Thin wrapper that spawns the native binary

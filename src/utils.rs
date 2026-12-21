@@ -65,6 +65,10 @@ pub fn resolve_db(db: Option<Option<PathBuf>>) -> Result<Option<PathBuf>> {
 }
 
 pub fn open_db(path: &Path) -> Result<duckdb::Connection> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("failed to create {}", dir.display()))?;
+    }
     duckdb::Connection::open(path)
         .with_context(|| format!("failed to open database {}", path.display()))
 }
@@ -107,8 +111,7 @@ pub fn ensure_table(conn: &duckdb::Connection, table: &TableDefinition) -> Resul
     Err(input_err(format!(
         "the '{}' table in this database has a layout from an older version of the CLI.\n\n\
          To keep its data, use a new database file with --db <new-path>.\n\
-         Or run `apitally reset-db --db <path>` and fetch the data again. A reset clears ALL tables, \
-         and data older than the retention period can no longer be fetched.",
+         Or run `apitally reset-db --db <path>` and fetch the data again. A reset clears ALL tables.",
         table.name
     )))
 }
@@ -276,8 +279,8 @@ struct Page<T> {
     next_token: Option<String>,
 }
 
-/// Fetches the pages of a list until the last page or until `limit` rows, and passes each page to `handle_page`.
-/// With a `progress` message, prints the running row count followed by the message.
+/// Fetches the pages of a list until the last page or until `limit` rows, passes each page to `handle_page`, and
+/// returns the number of rows. With a `progress` noun such as "consumers", shows the running row count.
 pub fn fetch_pages<T: DeserializeOwned>(
     url: &str,
     api_key: &str,
@@ -285,7 +288,7 @@ pub fn fetch_pages<T: DeserializeOwned>(
     limit: Option<u64>,
     progress: Option<&str>,
     mut handle_page: impl FnMut(Vec<T>) -> Result<()>,
-) -> Result<()> {
+) -> Result<u64> {
     let mut total = 0;
     let mut next_token = None;
     loop {
@@ -299,18 +302,28 @@ pub fn fetch_pages<T: DeserializeOwned>(
         let page: Page<T> = response.body_mut().read_json()?;
         total += page.data.len() as u64;
         handle_page(page.data)?;
-        if let Some(message) = progress {
-            eprint!("\r{total} {message}...");
+        if let Some(noun) = progress {
+            print_progress(format!("{total} {noun} fetched..."));
         }
         match page.next_token {
             Some(token) if limit.is_none_or(|limit| total < limit) => next_token = Some(token),
             _ => break,
         }
     }
-    if progress.is_some() {
-        eprintln!("\nDone.");
+    Ok(total)
+}
+
+/// Replaces the progress line on stderr, which is only shown in a terminal.
+pub fn print_progress(message: impl std::fmt::Display) {
+    if io::stderr().is_terminal() {
+        eprint!("\r\x1b[K{message}");
     }
-    Ok(())
+}
+
+/// Prints a line on stderr, in place of the progress line if one is shown.
+pub fn print_message(message: impl std::fmt::Display) {
+    print_progress("");
+    eprintln!("{message}");
 }
 
 pub fn api_get(url: &str, api_key: &str, query: &[(&str, String)]) -> Result<Response<Body>> {
@@ -395,7 +408,7 @@ fn send_with_retry(mut send: impl FnMut() -> Result<Response<Body>>) -> Result<R
         if response.status().as_u16() == 429 {
             let delay = retry_after_delay(&response);
             if retries < MAX_RETRIES && waited + delay <= MAX_RETRY_WAIT {
-                eprintln!("Rate limited, retrying in {}s...", delay.as_secs());
+                print_message(format!("Rate limited, retrying in {}s...", delay.as_secs()));
                 std::thread::sleep(delay);
                 waited += delay;
                 retries += 1;

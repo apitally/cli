@@ -90,7 +90,7 @@ You can also set the API key via the `APITALLY_API_KEY` environment variable or 
 | `application-logs` | Fetch application logs for an app               |
 | `spans`            | Fetch trace spans for an app                    |
 | `sql`              | Run SQL queries against a local DuckDB database |
-| `reset-db`         | Drop and recreate all tables in local DuckDB    |
+| `reset-db`         | Drop and recreate the CLI's tables in DuckDB    |
 
 List results and SQL queries output NDJSON to stdout. Use the `--db` flag on data-fetching commands to write to a local DuckDB database instead, then query it with `sql`. The database defaults to `~/.apitally/data.duckdb` if no other path is specified.
 

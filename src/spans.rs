@@ -12,7 +12,7 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table, open_db,
-    query_body, staging_insert_sql,
+    print_message, print_progress, query_body, staging_insert_sql,
 };
 
 const DEFAULT_FIELDS: [&str; 10] = [
@@ -104,7 +104,7 @@ pub fn run(
     conn.execute_batch("CREATE TEMPORARY TABLE spans_staging AS SELECT * FROM spans LIMIT 0")?;
 
     let mut total = 0usize;
-    eprint!("0 spans fetched...");
+    print_progress("0 spans fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
@@ -123,17 +123,17 @@ pub fn run(
             .collect::<Result<_>>()?;
         let batch = RecordBatch::try_new(schema.clone(), columns)?;
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!("\r{total} spans fetched...");
+        print_progress(format!("{total} spans fetched..."));
     }
 
     conn.execute_batch(
         "INSERT OR REPLACE INTO spans BY NAME SELECT * FROM spans_staging; \
          DROP TABLE spans_staging;",
     )?;
-    eprintln!(
-        "\r{total} spans written to table 'spans' in {}.",
+    print_message(format!(
+        "{total} spans written to table 'spans' in {}.",
         db_path.display()
-    );
+    ));
     Ok(())
 }
 

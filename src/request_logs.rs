@@ -8,7 +8,7 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table, open_db,
-    query_body, staging_insert_sql,
+    print_message, print_progress, query_body, staging_insert_sql,
 };
 
 const DEFAULT_FIELDS: [&str; 14] = [
@@ -130,12 +130,12 @@ pub fn run(
     )?;
 
     let mut total = 0usize;
-    eprint!("0 request logs fetched...");
+    print_progress("0 request logs fetched...");
     for batch in reader {
         let batch = batch?;
         total += batch.num_rows();
         conn.execute(&insert_sql, [&ArrowBatchRegistration::new(batch)])?;
-        eprint!("\r{total} request logs fetched...");
+        print_progress(format!("{total} request logs fetched..."));
     }
 
     conn.execute_batch(
@@ -146,10 +146,10 @@ pub fn run(
          ) FROM request_logs_staging; \
          DROP TABLE request_logs_staging;",
     )?;
-    eprintln!(
-        "\r{total} request logs written to table 'request_logs' in {}.",
+    print_message(format!(
+        "{total} request logs written to table 'request_logs' in {}.",
         db_path.display()
-    );
+    ));
     Ok(())
 }
 

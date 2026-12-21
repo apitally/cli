@@ -5,7 +5,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
-use crate::utils::{TableDefinition, api_get, ensure_table, open_db, write_ndjson};
+use crate::utils::{TableDefinition, api_get, ensure_table, open_db, print_message, write_ndjson};
 
 pub(crate) const APPS_TABLE: TableDefinition = TableDefinition {
     name: "apps",
@@ -99,11 +99,11 @@ pub fn run(
             ])?;
         }
     }
-    eprintln!(
-        "{} apps written to tables 'apps' and 'app_envs' in {}.\nDone.",
+    print_message(format!(
+        "{} apps written to tables 'apps' and 'app_envs' in {}.",
         apps.len(),
         db_path.display(),
-    );
+    ));
     Ok(())
 }
 

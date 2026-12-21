@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
-    TableDefinition, ensure_table, fetch_pages, normalize_time_bound, open_db, write_ndjson,
+    TableDefinition, ensure_table, fetch_pages, normalize_time_bound, open_db, print_message,
+    write_ndjson,
 };
 
 pub(crate) const ALERTS_TABLE: TableDefinition = TableDefinition {
@@ -68,9 +69,10 @@ pub fn run(
     }
 
     let Some(db_path) = db else {
-        return fetch_pages(&url, &api_key, &query, limit, None, |alerts: Vec<Alert>| {
+        fetch_pages(&url, &api_key, &query, limit, None, |alerts: Vec<Alert>| {
             write_ndjson(&mut writer, &alerts)
-        });
+        })?;
+        return Ok(());
     };
     let conn = open_db(db_path)?;
     ensure_table(&conn, &ALERTS_TABLE)?;
@@ -79,13 +81,12 @@ pub fn run(
             app_id, alert_id, type, alert_rule_id, name, env, triggered_at, resolved_at, muted
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
-    let progress = format!("alerts written to table 'alerts' in {}", db_path.display());
-    fetch_pages(
+    let total = fetch_pages(
         &url,
         &api_key,
         &query,
         limit,
-        Some(&progress),
+        Some("alerts"),
         |alerts: Vec<Alert>| {
             for alert in alerts {
                 stmt.execute(duckdb::params![
@@ -102,7 +103,12 @@ pub fn run(
             }
             Ok(())
         },
-    )
+    )?;
+    print_message(format!(
+        "{total} alerts written to table 'alerts' in {}.",
+        db_path.display()
+    ));
+    Ok(())
 }
 
 #[cfg(test)]
