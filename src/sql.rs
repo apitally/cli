@@ -8,10 +8,13 @@ use crate::utils::{input_err, open_db};
 
 // Avoid displaying "Caused by: Error code 1: Unknown error code" from duckdb's error chain
 fn map_db_err(e: duckdb::Error) -> anyhow::Error {
-    anyhow::anyhow!("{e}")
+    input_err(e.to_string())
 }
 
 pub fn run(query: &str, db: &Path, writer: impl Write) -> Result<()> {
+    if query.trim().is_empty() {
+        return Err(input_err("no SQL query given"));
+    }
     if !db.exists() {
         return Err(input_err(format!(
             "database file not found: {}",
@@ -72,7 +75,10 @@ mod tests {
     #[test]
     fn test_invalid_query() {
         let (_dir, db_path) = create_test_db();
-        assert!(run("SELECT * FROM nonexistent", &db_path, Vec::new()).is_err());
+        for query in ["SELECT * FROM nonexistent", " "] {
+            let err = run(query, &db_path, Vec::new()).unwrap_err();
+            assert_eq!(crate::exit_code(&err), 4);
+        }
     }
 
     #[test]
