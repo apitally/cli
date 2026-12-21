@@ -52,9 +52,9 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 - `alerts <app-id> [--env <env>]... [--alert-rule-id <id>]... [--since <dt>] [--until <dt>] [--limit <n>] [--db [<path>]]` -- list alerts, newest first
 - `metrics <app-id> --since <dt> [--until <dt>] --metrics <json> [--interval <interval>] [--group-by <json>] [--filters <json>] [--timezone <tz>] [--sort-by <metric>] [--sort-direction <asc|desc>] [--limit <n>] [--db [<path>]] [--append]` -- fetch aggregated metrics
 - `request-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch request logs, newest first (max 1,000,000 rows at once)
+- `request-details <app-id> <request-uuid>` -- fetch full details for a single request (headers, payloads, exception, consumer, application logs, and spans) as one JSON object
 - `application-logs <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by timestamp] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch application logs across requests, newest first
 - `spans <app-id> [--since <dt>] [--until <dt>] [--fields <json>] [--filters <json>] [--sort-by <field>] [--sort-direction <asc|desc>] [--sample <n|rate>] [--limit <n>] [--db [<path>]]` -- fetch individual spans, newest first
-- `request-details <app-id> <request-uuid>` -- fetch full details for a single request (headers, payloads, exception, consumer, application logs, and spans) as one JSON object
 - `sql "<query>" [--db <path>]` -- run SQL against local DuckDB
 - `reset-db [--db <path>]` -- drop and recreate all tables in local DuckDB
 

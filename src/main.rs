@@ -482,6 +482,24 @@ enum Command {
         db: DbArgs,
     },
 
+    /// Get details for a specific request
+    ///
+    /// Outputs a JSON object with all fields of the request, including headers,
+    /// bodies, exception, consumer and custom attributes, the application logs
+    /// written while handling it and the spans of its trace (oldest first, at
+    /// most 1,000). Use spans with a trace_id filter for all spans of a trace,
+    /// and application-logs to search logs across requests.
+    RequestDetails {
+        #[command(flatten)]
+        api: ApiArgs,
+
+        /// App ID
+        app_id: i64,
+
+        /// Request UUID
+        request_uuid: String,
+    },
+
     /// Retrieve application logs for an app, newest first
     ///
     /// Outputs newline-delimited JSON (one log per line) with the logs the app
@@ -723,24 +741,6 @@ enum Command {
         db: DbArgs,
     },
 
-    /// Get details for a specific request
-    ///
-    /// Outputs a JSON object with all fields of the request, including headers,
-    /// bodies, exception, consumer and custom attributes, the application logs
-    /// written while handling it and the spans of its trace (oldest first, at
-    /// most 1,000). Use spans with a trace_id filter for all spans of a trace,
-    /// and application-logs to search logs across requests.
-    RequestDetails {
-        #[command(flatten)]
-        api: ApiArgs,
-
-        /// App ID
-        app_id: i64,
-
-        /// Request UUID
-        request_uuid: String,
-    },
-
     /// Run a SQL query against local DuckDB
     ///
     /// Available tables: apps, app_envs, consumers, consumer_groups, endpoints,
@@ -958,6 +958,17 @@ fn run(cli: Cli) -> Result<()> {
             api.api_base_url.as_deref(),
             stdout,
         ),
+        Command::RequestDetails {
+            api,
+            app_id,
+            request_uuid,
+        } => request_details::run(
+            app_id,
+            &request_uuid,
+            api.api_key.as_deref(),
+            api.api_base_url.as_deref(),
+            stdout,
+        ),
         Command::ApplicationLogs {
             api,
             app_id,
@@ -1008,17 +1019,6 @@ fn run(cli: Cli) -> Result<()> {
             sample.as_deref(),
             limit,
             utils::resolve_db(db.db)?.as_deref(),
-            api.api_key.as_deref(),
-            api.api_base_url.as_deref(),
-            stdout,
-        ),
-        Command::RequestDetails {
-            api,
-            app_id,
-            request_uuid,
-        } => request_details::run(
-            app_id,
-            &request_uuid,
             api.api_key.as_deref(),
             api.api_base_url.as_deref(),
             stdout,
@@ -1186,6 +1186,21 @@ mod tests {
             Command::RequestLogs { app_id: 42, .. }
         ));
         assert!(matches!(
+            Cli::try_parse_from([
+                "apitally",
+                "request-details",
+                "42",
+                "f328bb2a-93e1-4c4a-a263-47be6a1bcb15"
+            ])
+            .unwrap()
+            .command,
+            Command::RequestDetails {
+                app_id: 42,
+                ref request_uuid,
+                ..
+            } if request_uuid == "f328bb2a-93e1-4c4a-a263-47be6a1bcb15"
+        ));
+        assert!(matches!(
             Cli::try_parse_from(["apitally", "application-logs", "42", "--since", "24h"])
                 .unwrap()
                 .command,
@@ -1229,21 +1244,6 @@ mod tests {
         ));
         let help = Cli::command().render_help().to_string();
         assert!(help.contains("spans") && !help.contains("traces"), "{help}");
-        assert!(matches!(
-            Cli::try_parse_from([
-                "apitally",
-                "request-details",
-                "42",
-                "f328bb2a-93e1-4c4a-a263-47be6a1bcb15"
-            ])
-            .unwrap()
-            .command,
-            Command::RequestDetails {
-                app_id: 42,
-                ref request_uuid,
-                ..
-            } if request_uuid == "f328bb2a-93e1-4c4a-a263-47be6a1bcb15"
-        ));
         assert!(matches!(
             Cli::try_parse_from(["apitally", "sql", "--db", "test.duckdb"])
                 .unwrap()
