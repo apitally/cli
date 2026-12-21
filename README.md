@@ -17,7 +17,6 @@ the 📚 [documentation](https://docs.apitally.io).
 - Retrieve API metrics and request logs, including headers and payloads
 - Search application logs across requests by level, logger, and message
 - Discover trace spans by duration, status, attributes, and events
-- Drill into individual requests with application logs and associated spans
 - List consumers, endpoints, annotations, and alerts to put metrics in context
 - Load data into a local [DuckDB](https://github.com/duckdb/duckdb) database and analyze it with arbitrary SQL queries
 - Single Rust binary with bundled DuckDB, no runtime dependencies
