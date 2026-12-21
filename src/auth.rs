@@ -64,12 +64,18 @@ fn save_auth_file(path: &Path, config: &AuthConfig) -> Result<()> {
     Ok(())
 }
 
-fn pick_api_key(api_key: Option<&str>, config: Option<&AuthConfig>) -> Result<String> {
+fn pick_api_key(
+    api_key: Option<&str>,
+    load_config: impl FnOnce() -> Result<Option<AuthConfig>>,
+) -> Result<String> {
     if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
         return Ok(key.to_string());
     }
-    if let Some(key) = config.map(|c| c.api_key.trim()).filter(|k| !k.is_empty()) {
-        return Ok(key.to_string());
+    if let Some(key) = load_config()?
+        .map(|c| c.api_key.trim().to_string())
+        .filter(|k| !k.is_empty())
+    {
+        return Ok(key);
     }
     Err(auth_err(
         "no API key configured.\n\n\
@@ -101,8 +107,7 @@ fn validate_api_key(api_key: &str) -> Result<()> {
 
 /// Resolve API key with precedence: --api-key flag / APITALLY_API_KEY env (via clap) > auth.json
 pub fn resolve_api_key(api_key: Option<&str>) -> Result<String> {
-    let config = load_auth_file(&auth_file_path()?)?;
-    pick_api_key(api_key, config.as_ref())
+    pick_api_key(api_key, || load_auth_file(&auth_file_path()?))
 }
 
 /// Resolve API base URL with precedence: --api-base-url flag / APITALLY_API_BASE_URL env (via clap) > auth.json > default
@@ -226,14 +231,18 @@ mod tests {
 
     #[test]
     fn test_pick_api_key() {
-        let config = AuthConfig {
-            api_key: "file-key".into(),
-            api_base_url: None,
+        let config = || {
+            Ok(Some(AuthConfig {
+                api_key: "file-key".into(),
+                api_base_url: None,
+            }))
         };
-        assert!(pick_api_key(None, None).is_err());
-        assert_eq!(pick_api_key(None, Some(&config)).unwrap(), "file-key");
+        assert!(pick_api_key(None, || Ok(None)).is_err());
+        assert_eq!(pick_api_key(None, config).unwrap(), "file-key");
+        assert_eq!(pick_api_key(Some("cli-key"), config).unwrap(), "cli-key");
+        // A broken auth.json doesn't block a key given directly
         assert_eq!(
-            pick_api_key(Some("cli-key"), Some(&config)).unwrap(),
+            pick_api_key(Some("cli-key"), || anyhow::bail!("broken")).unwrap(),
             "cli-key"
         );
     }
