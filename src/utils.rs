@@ -77,8 +77,8 @@ pub struct TableDefinition {
     pub refetchable: bool,
 }
 
-/// Creates the table if it doesn't exist and adds missing columns. A table with other differences is
-/// recreated if it is refetchable, and otherwise an error.
+/// Creates the table if it doesn't exist and adds missing columns. A table with other differences, including
+/// other unique keys, is recreated if it is refetchable, and otherwise an error.
 pub fn ensure_table(conn: &duckdb::Connection, table: &TableDefinition) -> Result<()> {
     let existing = table_columns(conn, table.name)?;
     if existing.is_empty() {
@@ -88,7 +88,9 @@ pub fn ensure_table(conn: &duckdb::Connection, table: &TableDefinition) -> Resul
     let expected_conn = duckdb::Connection::open_in_memory()?;
     expected_conn.execute_batch(table.create_sql)?;
     let expected = table_columns(&expected_conn, table.name)?;
-    if existing.iter().all(|column| expected.contains(column)) {
+    if existing.iter().all(|column| expected.contains(column))
+        && table_unique_keys(conn, table.name)? == table_unique_keys(&expected_conn, table.name)?
+    {
         for (name, data_type) in expected.iter().filter(|column| !existing.contains(column)) {
             conn.execute_batch(&format!(
                 "ALTER TABLE {} ADD COLUMN {} {data_type}",
@@ -147,6 +149,18 @@ fn table_columns(conn: &duckdb::Connection, table: &str) -> Result<Vec<(String, 
         .query_map([table], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
     Ok(columns)
+}
+
+fn table_unique_keys(conn: &duckdb::Connection, table: &str) -> Result<Vec<String>> {
+    let keys = conn
+        .prepare(
+            "SELECT constraint_column_names::VARCHAR FROM duckdb_constraints() \
+             WHERE database_name = current_database() AND schema_name = 'main' AND table_name = ? \
+             AND constraint_type IN ('UNIQUE', 'PRIMARY KEY') ORDER BY constraint_index",
+        )?
+        .query_map([table], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(keys)
 }
 
 fn quote_identifier(name: &str) -> String {

@@ -336,6 +336,52 @@ mod tests {
         assert_eq!((total, cleared, retained), (4, 2, 2));
     }
 
+    #[test]
+    fn test_run_with_db_table_without_key() {
+        // The layout `request-details --db` created up to v0.6.1
+        let (_dir, db_path) = temp_db();
+        let conn = open_db(&db_path).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE application_logs (app_id INTEGER NOT NULL, request_uuid VARCHAR NOT NULL,
+                timestamp TIMESTAMPTZ NOT NULL, message VARCHAR NOT NULL, level VARCHAR, logger VARCHAR,
+                file VARCHAR, line INTEGER);
+             INSERT INTO application_logs VALUES (42, '{REQUEST_UUID}', '2026-01-01', 'old', NULL, NULL, NULL, NULL);",
+        ))
+        .unwrap();
+        drop(conn);
+        let err = run(
+            42,
+            Some("2026-01-01"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&db_path),
+            Some("test-key"),
+            Some("http://127.0.0.1:1"),
+            Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(crate::exit_code(&err), 4);
+        assert!(
+            err.to_string().contains("'application_logs' table"),
+            "{err}"
+        );
+        let (rows, columns): (i64, i64) = open_db(&db_path)
+            .unwrap()
+            .query_row(
+                "SELECT (SELECT count(*) FROM application_logs),
+                    (SELECT count(*) FROM information_schema.columns WHERE table_name = 'application_logs')",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((rows, columns), (1, 8));
+    }
+
     fn fetch_application_logs(
         server: &mut mockito::Server,
         db: &Path,
