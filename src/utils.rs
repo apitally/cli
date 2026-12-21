@@ -335,8 +335,8 @@ pub fn api_post(
     api_key: &str,
     accept: &str,
     body: &serde_json::Value,
-) -> Result<Response<Body>> {
-    send_with_retry(|| {
+) -> Result<impl io::Read> {
+    let response = send_with_retry(|| {
         ureq::post(url)
             .header("Authorization", format!("Bearer {api_key}"))
             .header("Accept", accept)
@@ -348,7 +348,8 @@ pub fn api_post(
             .build()
             .send_json(body)
             .map_err(|e| api_err(e.to_string()))
-    })
+    })?;
+    Ok(ApiBodyReader(response.into_body().into_reader()))
 }
 
 pub fn api_post_without_key(url: &str, body: &serde_json::Value) -> Result<Response<Body>> {
@@ -364,15 +365,14 @@ pub fn api_post_without_key(url: &str, body: &serde_json::Value) -> Result<Respo
     })
 }
 
-/// Arrow's `StreamReader` treats an `UnexpectedEof` error as the end of the stream, so an
-/// interrupted response is reported with a different error kind.
-pub struct ArrowBodyReader(pub BodyReader<'static>);
+struct ApiBodyReader(BodyReader<'static>);
 
-impl io::Read for ArrowBodyReader {
+impl io::Read for ApiBodyReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.read(buf).map_err(|e| match e.kind() {
-            io::ErrorKind::UnexpectedEof => io::Error::new(io::ErrorKind::ConnectionAborted, e),
-            _ => e,
+            io::ErrorKind::Interrupted => e,
+            // Arrow treats UnexpectedEof as a successful end of stream.
+            _ => io::Error::other(CliError::Api(e.to_string())),
         })
     }
 }
@@ -459,7 +459,7 @@ fn check_response(response: &mut Response<Body>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
     use super::*;
@@ -579,19 +579,27 @@ mod tests {
     }
 
     #[test]
-    fn test_arrow_body_reader_interrupted_response() {
+    fn test_interrupted_query_response() {
+        use duckdb::arrow::ipc::reader::StreamReader;
+
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let _ = stream.read(&mut [0; 1024]).unwrap();
-            let head = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
-            stream.write_all(head).unwrap();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                BufReader::new(&stream).skip_until(b'}').unwrap();
+                let head = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+                stream.write_all(head).unwrap();
+            }
         });
-        let response = api_get(&url, "test-key", &[]).unwrap();
-        let reader = ArrowBodyReader(response.into_body().into_reader());
-        let err = io::read_to_string(reader).unwrap_err();
-        assert_ne!(err.kind(), io::ErrorKind::UnexpectedEof);
+        let body = serde_json::json!({});
+        let mut response = api_post(&url, "test-key", NDJSON_MEDIA_TYPE, &body).unwrap();
+        let err = io::copy(&mut response, &mut io::sink()).unwrap_err();
+        assert_eq!(crate::exit_code(&err.into()), 5);
+
+        let response = api_post(&url, "test-key", ARROW_MEDIA_TYPE, &body).unwrap();
+        let err = StreamReader::try_new(response, None).err().unwrap();
+        assert_eq!(crate::exit_code(&err.into()), 5);
     }
 }
 

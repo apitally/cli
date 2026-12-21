@@ -777,7 +777,14 @@ fn main() {
 
 fn exit_code(err: &anyhow::Error) -> i32 {
     for cause in err.chain() {
-        if let Some(cli_err) = cause.downcast_ref::<CliError>() {
+        // io::Error skips the wrapped error itself in its source chain.
+        let cli_err = cause.downcast_ref::<CliError>().or_else(|| {
+            cause
+                .downcast_ref::<std::io::Error>()?
+                .get_ref()?
+                .downcast_ref::<CliError>()
+        });
+        if let Some(cli_err) = cli_err {
             return match cli_err {
                 CliError::Auth(_) => 3,
                 CliError::Input(_) => 4,
@@ -1057,6 +1064,7 @@ mod tests {
 
         // Non-CliError falls back to 1
         assert_eq!(exit_code(&anyhow::anyhow!("generic")), 1);
+        assert_eq!(exit_code(&std::io::Error::other("write failed").into()), 1);
     }
 
     #[test]

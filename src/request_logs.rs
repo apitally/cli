@@ -7,8 +7,8 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
-    ARROW_MEDIA_TYPE, ArrowBodyReader, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table,
-    open_db, query_body, staging_insert_sql,
+    ARROW_MEDIA_TYPE, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table, open_db,
+    query_body, staging_insert_sql,
 };
 
 const DEFAULT_FIELDS: [&str; 14] = [
@@ -105,14 +105,14 @@ pub fn run(
     } else {
         NDJSON_MEDIA_TYPE
     };
-    let response = api_post(&url, &api_key, accept, &body)?;
+    let mut response = api_post(&url, &api_key, accept, &body)?;
 
     let Some((db_path, conn)) = &db else {
-        io::copy(&mut response.into_body().into_reader(), &mut writer)?;
+        io::copy(&mut response, &mut writer)?;
         return Ok(());
     };
     conn.register_table_function::<ArrowVTab>("arrow")?;
-    let reader = StreamReader::try_new(ArrowBodyReader(response.into_body().into_reader()), None)?;
+    let reader = StreamReader::try_new(response, None)?;
     let insert_sql = staging_insert_sql(
         conn,
         "request_logs",
