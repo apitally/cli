@@ -19,8 +19,8 @@ src/
   alerts.rs             Alerts command (paginated fetch, DB write)
   metrics.rs            Metrics command (Arrow IPC or NDJSON streaming)
   request_logs.rs       Request logs command (Arrow IPC or NDJSON streaming)
-  spans.rs              Spans command, alias traces (Arrow IPC or NDJSON streaming)
   application_logs.rs   Application logs command (Arrow IPC or NDJSON streaming)
+  spans.rs              Spans command, alias traces (Arrow IPC or NDJSON streaming)
   request_details.rs    Request details command (single request fetch, JSON passthrough)
   sql.rs                SQL command (query DuckDB, output NDJSON)
   reset_db.rs           Reset DB command (drop and recreate all tables)
@@ -58,8 +58,8 @@ skills/
 | `alerts`           | `GET /v2/apps/{app_id}/alerts`                          |
 | `metrics`          | `POST /v2/apps/{app_id}/metrics`                        |
 | `request-logs`     | `POST /v2/apps/{app_id}/request-logs`                   |
-| `spans`            | `POST /v2/apps/{app_id}/spans` (hidden alias `traces`)  |
 | `application-logs` | `POST /v2/apps/{app_id}/application-logs`               |
+| `spans`            | `POST /v2/apps/{app_id}/spans` (hidden alias `traces`)  |
 | `request-details`  | `GET /v2/apps/{app_id}/request-logs/{request_uuid}`     |
 | `sql`              | Local DuckDB                                            |
 | `reset-db`         | Local DuckDB                                            |
@@ -125,7 +125,7 @@ Exit code 2 comes from clap (usage errors). `check_response` in `utils.rs` centr
 
 API requests use `api_get`/`api_post` helpers in `utils.rs`. The API key is sent as a Bearer token.
 
-Query commands (`metrics`, `request-logs`, `spans`, `application-logs`) must send an `Accept` header; without it the API returns a single page of JSON instead of a stream. They must also send explicit `fields` and `metrics`, because a database import fails on any column its table lacks.
+Query commands (`metrics`, `request-logs`, `application-logs`, `spans`) must send an `Accept` header; without it the API returns a single page of JSON instead of a stream. They must also send explicit `fields` and `metrics`, because a database import fails on any column its table lacks.
 
 ### DuckDB tables
 

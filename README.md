@@ -15,8 +15,8 @@ the 📚 [documentation](https://docs.apitally.io).
 ## Highlights
 
 - Retrieve API metrics and request logs, including headers and payloads
-- Discover trace spans by duration, status, attributes, and events
 - Search application logs across requests by level, logger, and message
+- Discover trace spans by duration, status, attributes, and events
 - Drill into individual requests with application logs and associated spans
 - List consumers, endpoints, annotations, and alerts to put metrics in context
 - Load data into a local [DuckDB](https://github.com/duckdb/duckdb) database and analyze it with arbitrary SQL queries
@@ -88,8 +88,8 @@ You can also set the API key via the `APITALLY_API_KEY` environment variable or 
 | `metrics`          | Fetch aggregated metrics for an app             |
 | `request-logs`     | Fetch request log data for an app               |
 | `request-details`  | Fetch full details for a specific request       |
-| `spans`            | Fetch trace spans for an app                    |
 | `application-logs` | Fetch application logs for an app               |
+| `spans`            | Fetch trace spans for an app                    |
 | `sql`              | Run SQL queries against a local DuckDB database |
 | `reset-db`         | Drop and recreate all tables in local DuckDB    |
 

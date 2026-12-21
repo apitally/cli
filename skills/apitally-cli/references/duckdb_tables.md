@@ -1,6 +1,6 @@
 # DuckDB Table Schemas
 
-Tables are created automatically when using the `--db` flag with `apps`, `consumers`, `consumer-groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request-logs`, `spans` or `application-logs`. DuckDB uses a [PostgreSQL-compatible SQL dialect](https://duckdb.org/docs/stable/sql/dialect/overview).
+Tables are created automatically when using the `--db` flag with `apps`, `consumers`, `consumer-groups`, `endpoints`, `annotations`, `alerts`, `metrics`, `request-logs`, `application-logs` or `spans`. DuckDB uses a [PostgreSQL-compatible SQL dialect](https://duckdb.org/docs/stable/sql/dialect/overview).
 
 Each table has a key (the `UNIQUE` constraint). Refetched rows replace stored rows with the same key; other rows are kept. The exception is `metrics`, which replaces all stored rows of the app unless `--append` is given.
 
@@ -200,6 +200,28 @@ CREATE TABLE request_logs (
 
 Columns are only populated if the corresponding field was included in the `--fields` flag during fetch.
 
+## application_logs
+
+```sql
+CREATE TABLE application_logs (
+    app_id       INTEGER NOT NULL,
+    timestamp    TIMESTAMPTZ NOT NULL,
+    log_id       VARCHAR NOT NULL,
+    request_uuid VARCHAR NOT NULL,   -- request during which the app wrote the log
+    trace_id     VARCHAR,            -- trace of the request
+    span_id      VARCHAR,            -- span in which the app wrote the log
+    env          VARCHAR,
+    level        VARCHAR,            -- lowercase, as named by the language or framework, e.g. "warn" or "warning"
+    logger       VARCHAR,
+    file         VARCHAR,
+    line         INTEGER,
+    message      VARCHAR,
+    UNIQUE (app_id, log_id)
+);
+```
+
+Populated by `application-logs --db`. Refetching a log replaces the whole row, so fields omitted from the fetch become null.
+
 ## spans
 
 ```sql
@@ -229,28 +251,6 @@ Populated by `spans --db`. Refetching a span replaces the whole row, so fields o
 
 `attributes` is a JSON object with native JSON values. `events` is a JSON array of objects with `timestamp`, `name`, and `attributes`. Event timestamps are ISO 8601 UTC strings.
 
-## application_logs
-
-```sql
-CREATE TABLE application_logs (
-    app_id       INTEGER NOT NULL,
-    timestamp    TIMESTAMPTZ NOT NULL,
-    log_id       VARCHAR NOT NULL,
-    request_uuid VARCHAR NOT NULL,   -- request during which the app wrote the log
-    trace_id     VARCHAR,            -- trace of the request
-    span_id      VARCHAR,            -- span in which the app wrote the log
-    env          VARCHAR,
-    level        VARCHAR,            -- lowercase, as named by the language or framework, e.g. "warn" or "warning"
-    logger       VARCHAR,
-    file         VARCHAR,
-    line         INTEGER,
-    message      VARCHAR,
-    UNIQUE (app_id, log_id)
-);
-```
-
-Populated by `application-logs --db`. Refetching a log replaces the whole row, so fields omitted from the fetch become null.
-
 ## Tables from older versions
 
 Missing columns are added to existing tables automatically. `apps`, `app_envs`, `consumers`, `consumer_groups` and `endpoints` are recreated automatically if their layout changed. Other tables with a changed layout, such as a `spans` table with `start_time_ns`, stop the command with exit code 4; see [reset-db](commands.md#tables-from-older-versions).
@@ -269,10 +269,10 @@ Missing columns are added to existing tables automatically. `apps`, `app_envs`, 
 - `request_logs.method` and `request_logs.path` match `endpoints.method` and `endpoints.path`
 - `annotations.env` matches `app_envs.name`; null applies to all environments
 - `alerts.env` matches `app_envs.name`, and `alerts.alert_rule_id` identifies the alert rule
+- `application_logs.request_uuid` matches `request_logs.request_uuid` (join on both `app_id` and `request_uuid`)
+- `application_logs.trace_id` and `application_logs.span_id` match `spans.trace_id` and `spans.span_id` (join on `app_id`, `trace_id` and `span_id`)
+- `application_logs.env` matches `app_envs.name`, scoped by `app_id`
 - `spans.trace_id` matches `request_logs.trace_id` (join on both `app_id` and `trace_id`)
 - `spans.app_id` references `apps.app_id`
 - `spans.env` matches `app_envs.name`, scoped by `app_id`; populated only if the latest span fetch returned it
 - `spans.parent_span_id` matches another span's `span_id`, scoped by both `app_id` and `trace_id`
-- `application_logs.request_uuid` matches `request_logs.request_uuid` (join on both `app_id` and `request_uuid`)
-- `application_logs.trace_id` and `application_logs.span_id` match `spans.trace_id` and `spans.span_id` (join on `app_id`, `trace_id` and `span_id`)
-- `application_logs.env` matches `app_envs.name`, scoped by `app_id`

@@ -482,6 +482,116 @@ enum Command {
         db: DbArgs,
     },
 
+    /// Retrieve application logs for an app, newest first
+    ///
+    /// Outputs newline-delimited JSON (one log per line) with the logs the app
+    /// wrote while handling requests, ordered by timestamp descending unless
+    /// --sort-direction asc is given.
+    ///
+    /// With --db, replaces matching rows in the `application_logs` table instead.
+    /// Omitted fields become null. Join request_logs by app_id and request_uuid,
+    /// and spans by app_id, trace_id and span_id.
+    ApplicationLogs {
+        #[command(flatten)]
+        api: ApiArgs,
+
+        /// App ID
+        app_id: i64,
+
+        /// Since datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
+        ///
+        /// Inclusive bound. Required unless filters contain a request_uuid eq/in
+        /// lookup. Datetimes without a timezone are UTC.
+        #[arg(long)]
+        since: Option<String>,
+
+        /// Until datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
+        ///
+        /// Exclusive bound. Defaults to now, except for a request_uuid eq/in lookup
+        /// without --since, which stays unbounded.
+        #[arg(long)]
+        until: Option<String>,
+
+        /// JSON array or comma-separated list of field names to include
+        ///
+        /// Replaces the defaults. Always included: timestamp, log_id and
+        /// request_uuid. An empty JSON array selects only these fields.
+        ///
+        /// Default fields:
+        ///   timestamp: ISO 8601 UTC timestamp with millisecond precision
+        ///   log_id: 16-character hex ID
+        ///   request_uuid: ID of the request during which the app wrote the log
+        ///   trace_id: 32-character hex ID of the request's trace, or null
+        ///   span_id: 16-character hex ID of the span that wrote the log, or null
+        ///   env: environment name
+        ///   level: lowercase level as named by the language or framework, or null
+        ///   message: log message
+        ///
+        /// Opt-in fields:
+        ///   logger: logger name, or null
+        ///   file: file that wrote the log, or null
+        ///   line: line number in the file, or null
+        #[arg(long, verbatim_doc_comment)]
+        fields: Option<String>,
+
+        /// JSON array of filter objects with "field", "op" and "value" keys, combined with AND
+        ///
+        /// Operators by field type:
+        ///   string (env, level, logger, file, message): eq, neq, in, not_in, like, not_like, ilike, not_ilike, contains, not_contains
+        ///   datetime (timestamp): eq, neq, gt, gte, lt, lte
+        ///   int (line): eq, neq, gt, gte, lt, lte, in, not_in
+        ///   ID (log_id, request_uuid, trace_id, span_id): eq, neq, in, not_in
+        ///
+        /// trace_id, span_id, level, logger, file and line also accept is_null and
+        /// is_not_null.
+        ///
+        /// in/not_in take an array. Omit "value" for is_null and is_not_null.
+        /// like/ilike use % and _ wildcards; contains is case-insensitive.
+        ///
+        /// neq, not_in, not_like, not_ilike and not_contains match every log the
+        /// positive operator doesn't, including logs where the field is null. Add
+        /// is_not_null on the same field to exclude those logs.
+        ///
+        /// Levels are not standardized: languages and frameworks name the same
+        /// level differently (e.g. warn and warning). Use in to match all variants.
+        ///
+        /// Examples:
+        ///   [{"field":"message","op":"contains","value":"payment declined"}]
+        ///   [{"field":"level","op":"in","value":["warn","warning","error"]}]
+        ///   [{"field":"logger","op":"like","value":"app.orders%"}]
+        ///   [{"field":"request_uuid","op":"eq","value":"6aa45b84-35a3-4fb9-b5ae-30f514babdcd"}]
+        #[arg(long, verbatim_doc_comment)]
+        filters: Option<String>,
+
+        /// Field to sort by (default: timestamp)
+        ///
+        /// Available fields: timestamp.
+        #[arg(long)]
+        sort_by: Option<String>,
+
+        /// Sort direction (default: desc)
+        #[arg(long, value_parser = ["asc", "desc"])]
+        sort_direction: Option<String>,
+
+        /// Approximate sample size (integer) or sample rate (float > 0 and <= 0.5)
+        ///
+        /// Pass an integer for size-based sampling (e.g. 1000 for ~1000 logs).
+        /// Pass a float between 0 (exclusive) and 0.5 (inclusive) for rate-based
+        /// sampling (e.g. 0.1 for ~10% of logs).
+        #[arg(long)]
+        sample: Option<String>,
+
+        /// Maximum number of logs to return (1 to 1000000; default 1000000)
+        ///
+        /// Applied after sorting. Without --sort-direction, these are the newest
+        /// logs in the time range.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+
+        #[command(flatten)]
+        db: DbArgs,
+    },
+
     /// Retrieve trace spans for an app, newest first
     ///
     /// Outputs newline-delimited JSON (one span per line), ordered by start time
@@ -613,116 +723,6 @@ enum Command {
         db: DbArgs,
     },
 
-    /// Retrieve application logs for an app, newest first
-    ///
-    /// Outputs newline-delimited JSON (one log per line) with the logs the app
-    /// wrote while handling requests, ordered by timestamp descending unless
-    /// --sort-direction asc is given.
-    ///
-    /// With --db, replaces matching rows in the `application_logs` table instead.
-    /// Omitted fields become null. Join request_logs by app_id and request_uuid,
-    /// and spans by app_id, trace_id and span_id.
-    ApplicationLogs {
-        #[command(flatten)]
-        api: ApiArgs,
-
-        /// App ID
-        app_id: i64,
-
-        /// Since datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
-        ///
-        /// Inclusive bound. Required unless filters contain a request_uuid eq/in
-        /// lookup. Datetimes without a timezone are UTC.
-        #[arg(long)]
-        since: Option<String>,
-
-        /// Until datetime (ISO 8601 or relative duration, e.g. 24h, 7d)
-        ///
-        /// Exclusive bound. Defaults to now, except for a request_uuid eq/in lookup
-        /// without --since, which stays unbounded.
-        #[arg(long)]
-        until: Option<String>,
-
-        /// JSON array or comma-separated list of field names to include
-        ///
-        /// Replaces the defaults. Always included: timestamp, log_id and
-        /// request_uuid. An empty JSON array selects only these fields.
-        ///
-        /// Default fields:
-        ///   timestamp: ISO 8601 UTC timestamp with millisecond precision
-        ///   log_id: 16-character hex ID
-        ///   request_uuid: ID of the request during which the app wrote the log
-        ///   trace_id: 32-character hex ID of the request's trace, or null
-        ///   span_id: 16-character hex ID of the span that wrote the log, or null
-        ///   env: environment name
-        ///   level: lowercase level as named by the language or framework, or null
-        ///   message: log message
-        ///
-        /// Opt-in fields:
-        ///   logger: logger name, or null
-        ///   file: file that wrote the log, or null
-        ///   line: line number in the file, or null
-        #[arg(long, verbatim_doc_comment)]
-        fields: Option<String>,
-
-        /// JSON array of filter objects with "field", "op" and "value" keys, combined with AND
-        ///
-        /// Operators by field type:
-        ///   string (env, level, logger, file, message): eq, neq, in, not_in, like, not_like, ilike, not_ilike, contains, not_contains
-        ///   datetime (timestamp): eq, neq, gt, gte, lt, lte
-        ///   int (line): eq, neq, gt, gte, lt, lte, in, not_in
-        ///   ID (log_id, request_uuid, trace_id, span_id): eq, neq, in, not_in
-        ///
-        /// trace_id, span_id, level, logger, file and line also accept is_null and
-        /// is_not_null.
-        ///
-        /// in/not_in take an array. Omit "value" for is_null and is_not_null.
-        /// like/ilike use % and _ wildcards; contains is case-insensitive.
-        ///
-        /// neq, not_in, not_like, not_ilike and not_contains match every log the
-        /// positive operator doesn't, including logs where the field is null. Add
-        /// is_not_null on the same field to exclude those logs.
-        ///
-        /// Levels are not standardized: languages and frameworks name the same
-        /// level differently (e.g. warn and warning). Use in to match all variants.
-        ///
-        /// Examples:
-        ///   [{"field":"message","op":"contains","value":"payment declined"}]
-        ///   [{"field":"level","op":"in","value":["warn","warning","error"]}]
-        ///   [{"field":"logger","op":"like","value":"app.orders%"}]
-        ///   [{"field":"request_uuid","op":"eq","value":"6aa45b84-35a3-4fb9-b5ae-30f514babdcd"}]
-        #[arg(long, verbatim_doc_comment)]
-        filters: Option<String>,
-
-        /// Field to sort by (default: timestamp)
-        ///
-        /// Available fields: timestamp.
-        #[arg(long)]
-        sort_by: Option<String>,
-
-        /// Sort direction (default: desc)
-        #[arg(long, value_parser = ["asc", "desc"])]
-        sort_direction: Option<String>,
-
-        /// Approximate sample size (integer) or sample rate (float > 0 and <= 0.5)
-        ///
-        /// Pass an integer for size-based sampling (e.g. 1000 for ~1000 logs).
-        /// Pass a float between 0 (exclusive) and 0.5 (inclusive) for rate-based
-        /// sampling (e.g. 0.1 for ~10% of logs).
-        #[arg(long)]
-        sample: Option<String>,
-
-        /// Maximum number of logs to return (1 to 1000000; default 1000000)
-        ///
-        /// Applied after sorting. Without --sort-direction, these are the newest
-        /// logs in the time range.
-        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
-        limit: Option<u64>,
-
-        #[command(flatten)]
-        db: DbArgs,
-    },
-
     /// Get details for a specific request
     ///
     /// Outputs a JSON object with all fields of the request, including headers,
@@ -744,7 +744,7 @@ enum Command {
     /// Run a SQL query against local DuckDB
     ///
     /// Available tables: apps, app_envs, consumers, consumer_groups, endpoints,
-    /// annotations, alerts, metrics, request_logs, spans, application_logs.
+    /// annotations, alerts, metrics, request_logs, application_logs, spans.
     Sql {
         /// SQL query to execute (reads from stdin if omitted)
         #[arg(allow_hyphen_values = true)]
@@ -958,7 +958,7 @@ fn run(cli: Cli) -> Result<()> {
             api.api_base_url.as_deref(),
             stdout,
         ),
-        Command::Spans {
+        Command::ApplicationLogs {
             api,
             app_id,
             since,
@@ -970,7 +970,7 @@ fn run(cli: Cli) -> Result<()> {
             sample,
             limit,
             db,
-        } => spans::run(
+        } => application_logs::run(
             app_id,
             since.as_deref(),
             until.as_deref(),
@@ -985,7 +985,7 @@ fn run(cli: Cli) -> Result<()> {
             api.api_base_url.as_deref(),
             stdout,
         ),
-        Command::ApplicationLogs {
+        Command::Spans {
             api,
             app_id,
             since,
@@ -997,7 +997,7 @@ fn run(cli: Cli) -> Result<()> {
             sample,
             limit,
             db,
-        } => application_logs::run(
+        } => spans::run(
             app_id,
             since.as_deref(),
             until.as_deref(),
@@ -1185,6 +1185,16 @@ mod tests {
                 .command,
             Command::RequestLogs { app_id: 42, .. }
         ));
+        assert!(matches!(
+            Cli::try_parse_from(["apitally", "application-logs", "42", "--since", "24h"])
+                .unwrap()
+                .command,
+            Command::ApplicationLogs {
+                app_id: 42,
+                since: Some(_),
+                ..
+            }
+        ));
         // traces is a hidden alias of spans
         for name in ["spans", "traces"] {
             assert!(matches!(
@@ -1219,16 +1229,6 @@ mod tests {
         ));
         let help = Cli::command().render_help().to_string();
         assert!(help.contains("spans") && !help.contains("traces"), "{help}");
-        assert!(matches!(
-            Cli::try_parse_from(["apitally", "application-logs", "42", "--since", "24h"])
-                .unwrap()
-                .command,
-            Command::ApplicationLogs {
-                app_id: 42,
-                since: Some(_),
-                ..
-            }
-        ));
         assert!(matches!(
             Cli::try_parse_from([
                 "apitally",

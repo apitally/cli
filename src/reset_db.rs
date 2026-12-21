@@ -30,8 +30,8 @@ pub fn run(db: &Path) -> Result<()> {
         &alerts::ALERTS_TABLE,
         &metrics::METRICS_TABLE,
         &request_logs::REQUEST_LOGS_TABLE,
-        &spans::SPANS_TABLE,
         &application_logs::APPLICATION_LOGS_TABLE,
+        &spans::SPANS_TABLE,
     ] {
         ensure_table(&conn, table)?;
     }
