@@ -33,7 +33,12 @@ struct Cli {
 #[derive(clap::Args)]
 struct ApiArgs {
     /// API key for authentication
-    #[arg(long, env = "APITALLY_API_KEY", help_heading = "Authentication")]
+    #[arg(
+        long,
+        env = "APITALLY_API_KEY",
+        hide_env_values = true,
+        help_heading = "Authentication"
+    )]
     api_key: Option<String>,
 
     /// Base URL for the Apitally API
