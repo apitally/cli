@@ -320,7 +320,7 @@ Metrics intervals begin and end in UTC unless `--timezone` is given. The earlies
 
 ## Tables From Older Versions
 
-If a command exits with code 4 and reports that a table has a layout from an older version of the CLI, the stored data is still readable with `sql`. Preserve it by writing to a new file with `--db <new-path>`, or obtain user permission to run `reset-db --db <path>` against the same file and refetch. A reset clears all of the CLI's tables, and data older than the retention period can't be fetched again. See [reset-db](references/commands.md#tables-from-older-versions).
+If a command exits with code 4 and reports that a table has a layout from an older version of the CLI, the stored data is still readable with `sql`. Preserve it by writing to a new file with `--db <new-path>`, or obtain user permission to run `reset-db --db <path>` against the same file and refetch. A reset clears all of the CLI's tables. See [reset-db](references/commands.md#tables-from-older-versions).
 
 ## Exit Codes
 

@@ -583,4 +583,4 @@ To continue, choose one of these options:
    npx @apitally/cli reset-db --db <path>
    ```
 
-   A reset clears **all** of the CLI's tables, and data older than the retention period can no longer be fetched.
+   A reset clears **all** of the CLI's tables.
