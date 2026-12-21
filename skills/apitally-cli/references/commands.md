@@ -260,7 +260,7 @@ Fetch aggregated metrics for an app. Outputs NDJSON to stdout by default.
 | `memory_rss_mb_min`   | float, nullable   | Minimum resident memory (RSS), in megabytes                                         |
 | `memory_rss_mb_max`   | float, nullable   | Maximum resident memory (RSS), in megabytes                                         |
 
-**Null values:** a nullable metric is null instead of 0 when there is no data to calculate it from: `error_rate`, `apdex_score` and the response time percentiles without requests, the average sizes without recorded body sizes, `requests_per_minute` for intervals that end before the environment first sent data, and CPU and memory metrics without samples. Counts are 0 in these cases.
+**Null values:** a nullable metric is null instead of 0 when there is no data to calculate it from: `error_rate`, `apdex_score` and the response time percentiles without requests, the average sizes without recorded body sizes, `requests_per_minute` for intervals that end before the environment first sent data, and CPU and memory metrics without samples. Counts are 0 in these cases. Combinations and intervals without any data are left out.
 
 **CPU and memory metrics** come from one-minute averages of CPU usage and peaks of resident memory per instance. Averages are taken across instances, then across minutes; minimum and maximum across all instances and minutes. They can be queried alone or with request metrics, but then `env` is the only field to group by or filter on, and `--since` can be at most 31 days ago.
 
