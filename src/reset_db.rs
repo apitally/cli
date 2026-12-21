@@ -4,7 +4,8 @@ use anyhow::Result;
 
 use crate::utils::{ensure_table, open_db};
 use crate::{
-    alerts, annotations, apps, consumer_groups, consumers, endpoints, metrics, request_logs, spans,
+    alerts, annotations, application_logs, apps, consumer_groups, consumers, endpoints, metrics,
+    request_logs, spans,
 };
 
 pub fn run(db: &Path) -> Result<()> {
@@ -30,6 +31,7 @@ pub fn run(db: &Path) -> Result<()> {
         &metrics::METRICS_TABLE,
         &request_logs::REQUEST_LOGS_TABLE,
         &spans::SPANS_TABLE,
+        &application_logs::APPLICATION_LOGS_TABLE,
     ] {
         ensure_table(&conn, table)?;
     }
@@ -69,6 +71,7 @@ mod tests {
                 "alerts",
                 "annotations",
                 "app_envs",
+                "application_logs",
                 "apps",
                 "consumer_groups",
                 "consumers",
