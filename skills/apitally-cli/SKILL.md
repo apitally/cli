@@ -316,7 +316,7 @@ GROUP BY day ORDER BY day
 
 The span columns `start_time` and `end_time` are `TIMESTAMP_NS`: UTC with nanosecond precision, output without an offset. Compare them with UTC timestamps (`start_time >= '2026-01-01 00:00:00'`), or convert them with `timezone('UTC', start_time)` before comparing with `TIMESTAMPTZ` values such as `now()` or `request_logs.timestamp`. `epoch_ns(start_time)` returns the exact nanoseconds.
 
-Metrics intervals begin and end in UTC unless `--timezone` is given.
+Metrics intervals begin and end in UTC unless `--timezone` is given. The first row's `period_start` is exactly `--since`, so a relative condition such as `period_start >= now() - INTERVAL 7 DAY`, evaluated after the fetch, leaves it out (without `--interval`, that's every row).
 
 ## Tables From Older Versions
 
