@@ -779,7 +779,7 @@ fn main() {
         if is_broken_pipe(&err) {
             std::process::exit(0);
         }
-        eprintln!("{} {err:#}", utils::ansi("1;31", "error:"));
+        utils::print_message(format!("{} {err:#}", utils::ansi("1;31", "error:")));
         std::process::exit(exit_code(&err));
     }
 }

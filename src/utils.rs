@@ -320,8 +320,8 @@ pub fn print_progress(message: impl std::fmt::Display) {
     }
 }
 
-/// Replaces the progress line on stderr with a final message.
-pub fn print_done(message: impl std::fmt::Display) {
+/// Prints a line on stderr, in place of the progress line if one is shown.
+pub fn print_message(message: impl std::fmt::Display) {
     print_progress("");
     eprintln!("{message}");
 }
@@ -408,7 +408,7 @@ fn send_with_retry(mut send: impl FnMut() -> Result<Response<Body>>) -> Result<R
         if response.status().as_u16() == 429 {
             let delay = retry_after_delay(&response);
             if retries < MAX_RETRIES && waited + delay <= MAX_RETRY_WAIT {
-                eprintln!("Rate limited, retrying in {}s...", delay.as_secs());
+                print_message(format!("Rate limited, retrying in {}s...", delay.as_secs()));
                 std::thread::sleep(delay);
                 waited += delay;
                 retries += 1;

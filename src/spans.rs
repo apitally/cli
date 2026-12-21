@@ -12,7 +12,7 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table, open_db,
-    print_done, print_progress, query_body, staging_insert_sql,
+    print_message, print_progress, query_body, staging_insert_sql,
 };
 
 const DEFAULT_FIELDS: [&str; 10] = [
@@ -130,7 +130,7 @@ pub fn run(
         "INSERT OR REPLACE INTO spans BY NAME SELECT * FROM spans_staging; \
          DROP TABLE spans_staging;",
     )?;
-    print_done(format!(
+    print_message(format!(
         "{total} spans written to table 'spans' in {}.",
         db_path.display()
     ));

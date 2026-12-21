@@ -8,7 +8,7 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table, input_err,
-    normalize_time_bound, open_db, parse_string_list, print_done, print_progress,
+    normalize_time_bound, open_db, parse_string_list, print_message, print_progress,
     staging_insert_sql,
 };
 
@@ -154,7 +154,7 @@ pub fn run(
          INSERT INTO metrics BY NAME SELECT * FROM metrics_staging; \
          DROP TABLE metrics_staging;"
     ))?;
-    print_done(format!(
+    print_message(format!(
         "{total} metrics rows written to table 'metrics' in {}.",
         db_path.display()
     ));

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
-    TableDefinition, ensure_table, fetch_pages, normalize_time_bound, open_db, print_done,
+    TableDefinition, ensure_table, fetch_pages, normalize_time_bound, open_db, print_message,
     write_ndjson,
 };
 
@@ -102,7 +102,7 @@ pub fn run(
             Ok(())
         },
     )?;
-    print_done(format!(
+    print_message(format!(
         "{total} consumers written to table 'consumers' in {}.",
         db_path.display()
     ));
