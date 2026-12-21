@@ -26,7 +26,7 @@ npx @apitally/cli <command> [--api-key <key>]
 
 A team-scoped API key is required to use the CLI. The `auth` command saves an API key to `~/.apitally/auth.json`, which is then used by all subsequent commands unless overridden by the `--api-key` flag. If a command exits with code 3 and the error is about the API key, ask the user to run `npx @apitally/cli auth`, then continue.
 
-List results and SQL queries output NDJSON to stdout by default; `request-details` and `whoami` output one JSON object. With `--db`, fetching commands write to DuckDB instead (`~/.apitally/data.duckdb` by default), enabling queries via `sql`.
+List results and SQL queries output NDJSON to stdout by default; `request-details` and `whoami` output one JSON object. With `--db`, fetching commands write to DuckDB instead (`~/.apitally/data.duckdb` by default), enabling queries via `sql`. Commands that use the same database file can't run in parallel; run them one after another.
 
 ## Key Concepts
 
