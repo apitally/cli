@@ -775,6 +775,14 @@ enum Command {
 fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
+        // The reader of stdout stopped early, e.g. `| head`, which is not a failure.
+        if err.chain().any(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe)
+        }) {
+            std::process::exit(0);
+        }
         eprintln!("{} {err:#}", utils::ansi("1;31", "error:"));
         std::process::exit(exit_code(&err));
     }
