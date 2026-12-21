@@ -12,7 +12,7 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, ArrowBodyReader, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table,
-    input_err, normalize_time_bound, open_db, parse_string_list, staging_insert_sql,
+    open_db, query_body, staging_insert_sql,
 };
 
 const DEFAULT_FIELDS: [&str; 10] = [
@@ -74,49 +74,17 @@ pub fn run(
         ensure_table(conn, &SPANS_TABLE)?;
     }
 
-    let mut body = serde_json::json!({});
-    if let Some(since) = since {
-        body["since"] = normalize_time_bound(since).into();
-    }
-    if let Some(until) = until {
-        body["until"] = normalize_time_bound(until).into();
-    }
-    body["fields"] = match fields {
-        Some(fields) => parse_string_list(fields)
-            .map_err(|e| input_err(format!("invalid JSON for --fields: {e}")))?,
-        None => DEFAULT_FIELDS.as_slice().into(),
-    };
-    if let Some(filters) = filters {
-        let filters_value: serde_json::Value = serde_json::from_str(filters)
-            .map_err(|e| input_err(format!("invalid JSON for --filters: {e}")))?;
-        body["filters"] = filters_value;
-    }
-    if let Some(sort_by) = sort_by {
-        body["sort_by"]["field"] = sort_by.into();
-    }
-    if let Some(sort_direction) = sort_direction {
-        body["sort_by"]["direction"] = sort_direction.into();
-    }
-    if let Some(sample) = sample {
-        if let Ok(n) = sample.parse::<i64>() {
-            if n < 1 {
-                return Err(input_err("--sample as integer must be greater than 0"));
-            }
-            body["sample"] = serde_json::json!(n);
-        } else if let Ok(f) = sample.parse::<f64>() {
-            if !f.is_finite() || f <= 0.0 || f > 0.5 {
-                return Err(input_err(
-                    "--sample as float must be between 0 (exclusive) and 0.5 (inclusive)",
-                ));
-            }
-            body["sample"] = serde_json::json!(f);
-        } else {
-            return Err(input_err("--sample must be an integer or float"));
-        }
-    }
-    if let Some(limit) = limit {
-        body["limit"] = serde_json::json!(limit);
-    }
+    let body = query_body(
+        since,
+        until,
+        fields,
+        &DEFAULT_FIELDS,
+        filters,
+        sort_by,
+        sort_direction,
+        sample,
+        limit,
+    )?;
     let url = format!("{api_base_url}/v2/apps/{app_id}/spans");
     let accept = if db.is_some() {
         ARROW_MEDIA_TYPE
@@ -199,6 +167,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::utils::parse_string_list;
     use crate::utils::test_utils::{parse_ndjson, temp_db};
 
     const ALL_FIELDS: &str = "trace_id,span_id,parent_span_id,env,name,kind,status,start_time,end_time,duration_ns,attributes,events,scope_name,scope_version";
@@ -316,38 +285,6 @@ mod tests {
             )
             .unwrap();
             mock.assert();
-        }
-    }
-
-    #[test]
-    fn test_run_input_errors() {
-        for (fields, filters, sample, message) in [
-            (Some("[invalid]"), None, None, "--fields"),
-            (None, Some("[invalid]"), None, "--filters"),
-            (None, None, Some("0"), "integer"),
-            (None, None, Some("0.0"), "float"),
-            (None, None, Some("0.6"), "float"),
-            (None, None, Some("NaN"), "float"),
-            (None, None, Some("many"), "integer or float"),
-        ] {
-            let err = run(
-                42,
-                None,
-                None,
-                fields,
-                filters,
-                None,
-                None,
-                sample,
-                None,
-                None,
-                Some("test-key"),
-                Some("http://127.0.0.1:1"),
-                Vec::new(),
-            )
-            .unwrap_err();
-            assert_eq!(crate::exit_code(&err), 4);
-            assert!(err.to_string().contains(message), "{err}");
         }
     }
 

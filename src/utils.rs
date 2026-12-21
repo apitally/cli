@@ -194,6 +194,65 @@ pub fn parse_string_list(s: &str) -> Result<serde_json::Value> {
     Ok(serde_json::json!(items))
 }
 
+/// Builds the request body of the request-logs, spans and application-logs queries.
+#[allow(clippy::too_many_arguments)]
+pub fn query_body(
+    since: Option<&str>,
+    until: Option<&str>,
+    fields: Option<&str>,
+    default_fields: &[&str],
+    filters: Option<&str>,
+    sort_by: Option<&str>,
+    sort_direction: Option<&str>,
+    sample: Option<&str>,
+    limit: Option<u64>,
+) -> Result<serde_json::Value> {
+    let mut body = serde_json::json!({});
+    if let Some(since) = since {
+        body["since"] = normalize_time_bound(since).into();
+    }
+    if let Some(until) = until {
+        body["until"] = normalize_time_bound(until).into();
+    }
+    body["fields"] = match fields {
+        Some(fields) => parse_string_list(fields)
+            .map_err(|e| input_err(format!("invalid JSON for --fields: {e}")))?,
+        None => default_fields.into(),
+    };
+    if let Some(filters) = filters {
+        let filters_value: serde_json::Value = serde_json::from_str(filters)
+            .map_err(|e| input_err(format!("invalid JSON for --filters: {e}")))?;
+        body["filters"] = filters_value;
+    }
+    if let Some(sort_by) = sort_by {
+        body["sort_by"]["field"] = sort_by.into();
+    }
+    if let Some(sort_direction) = sort_direction {
+        body["sort_by"]["direction"] = sort_direction.into();
+    }
+    if let Some(sample) = sample {
+        if let Ok(n) = sample.parse::<i64>() {
+            if n < 1 {
+                return Err(input_err("--sample as integer must be greater than 0"));
+            }
+            body["sample"] = serde_json::json!(n);
+        } else if let Ok(f) = sample.parse::<f64>() {
+            if !f.is_finite() || f <= 0.0 || f > 0.5 {
+                return Err(input_err(
+                    "--sample as float must be between 0 (exclusive) and 0.5 (inclusive)",
+                ));
+            }
+            body["sample"] = serde_json::json!(f);
+        } else {
+            return Err(input_err("--sample must be an integer or float"));
+        }
+    }
+    if let Some(limit) = limit {
+        body["limit"] = serde_json::json!(limit);
+    }
+    Ok(body)
+}
+
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(60);
 const MAX_RETRIES: u32 = 2;
 
@@ -453,6 +512,24 @@ mod tests {
             serde_json::json!(["requests", "error_rate"])
         );
         assert!(parse_string_list("[foo]").is_err());
+    }
+
+    #[test]
+    fn test_query_body_input_errors() {
+        for (fields, filters, sample, message) in [
+            (Some("[invalid]"), None, None, "--fields"),
+            (None, Some("[invalid]"), None, "--filters"),
+            (None, None, Some("0"), "integer"),
+            (None, None, Some("0.0"), "float"),
+            (None, None, Some("0.6"), "float"),
+            (None, None, Some("NaN"), "float"),
+            (None, None, Some("many"), "integer or float"),
+        ] {
+            let err =
+                query_body(None, None, fields, &[], filters, None, None, sample, None).unwrap_err();
+            assert_eq!(crate::exit_code(&err), 4);
+            assert!(err.to_string().contains(message), "{err}");
+        }
     }
 
     #[test]

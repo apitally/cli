@@ -8,7 +8,7 @@ use duckdb::vtab::arrow::{ArrowBatchRegistration, ArrowVTab};
 use crate::auth::{resolve_api_base_url, resolve_api_key};
 use crate::utils::{
     ARROW_MEDIA_TYPE, ArrowBodyReader, NDJSON_MEDIA_TYPE, TableDefinition, api_post, ensure_table,
-    input_err, normalize_time_bound, open_db, parse_string_list, staging_insert_sql,
+    open_db, query_body, staging_insert_sql,
 };
 
 const DEFAULT_FIELDS: [&str; 14] = [
@@ -88,49 +88,17 @@ pub fn run(
         ensure_table(conn, &REQUEST_LOGS_TABLE)?;
     }
 
-    let mut body = serde_json::json!({});
-    if let Some(since) = since {
-        body["since"] = normalize_time_bound(since).into();
-    }
-    if let Some(until) = until {
-        body["until"] = normalize_time_bound(until).into();
-    }
-    body["fields"] = match fields {
-        Some(fields) => parse_string_list(fields)
-            .map_err(|e| input_err(format!("invalid JSON for --fields: {e}")))?,
-        None => DEFAULT_FIELDS.as_slice().into(),
-    };
-    if let Some(filters) = filters {
-        let filters_value: serde_json::Value = serde_json::from_str(filters)
-            .map_err(|e| input_err(format!("invalid JSON for --filters: {e}")))?;
-        body["filters"] = filters_value;
-    }
-    if let Some(sort_by) = sort_by {
-        body["sort_by"]["field"] = sort_by.into();
-    }
-    if let Some(sort_direction) = sort_direction {
-        body["sort_by"]["direction"] = sort_direction.into();
-    }
-    if let Some(sample) = sample {
-        if let Ok(n) = sample.parse::<i64>() {
-            if n < 1 {
-                return Err(input_err("--sample as integer must be greater than 0"));
-            }
-            body["sample"] = serde_json::json!(n);
-        } else if let Ok(f) = sample.parse::<f64>() {
-            if !f.is_finite() || f <= 0.0 || f > 0.5 {
-                return Err(input_err(
-                    "--sample as float must be between 0 (exclusive) and 0.5 (inclusive)",
-                ));
-            }
-            body["sample"] = serde_json::json!(f);
-        } else {
-            return Err(input_err("--sample must be an integer or float"));
-        }
-    }
-    if let Some(limit) = limit {
-        body["limit"] = serde_json::json!(limit);
-    }
+    let body = query_body(
+        since,
+        until,
+        fields,
+        &DEFAULT_FIELDS,
+        filters,
+        sort_by,
+        sort_direction,
+        sample,
+        limit,
+    )?;
     let url = format!("{api_base_url}/v2/apps/{app_id}/request-logs");
     let accept = if db.is_some() {
         ARROW_MEDIA_TYPE
