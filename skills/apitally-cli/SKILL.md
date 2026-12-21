@@ -34,7 +34,7 @@ List results and SQL queries output NDJSON to stdout by default; `request-detail
 - **Consumer** — An API client or user tracked by Apitally, identified within an app by its `identifier`, a string set by the application (e.g. email, username). `name` is a display name (generated from the identifier unless set) and `group` an optional consumer group name. Request logs and metrics carry these as `consumer_identifier`, `consumer_name` and `consumer_group`, for selecting, filtering and grouping.
 - **Path vs URL** — `path` is the parameterized route template (e.g. `/users/{user_id}`), good for grouping by endpoint. `url` is the full request URL with actual values and query parameters (e.g. `https://api.example.com/users/123?limit=10`).
 - **Expected errors** — Client error status codes can be marked as expected per endpoint (`endpoints.expected_error_status_codes`). They don't count towards `client_errors` and `error_rate`; group or filter metrics by `expected_error` to see them.
-- **Application logs** - Log messages the app wrote while handling a request, retrieved across requests through `application-logs` or embedded in `request-details` as the `logs` field. Each log belongs to a request (`request_uuid`) and, if traced, to a span (`trace_id`, `span_id`). Levels are not standardized: `warn` and `warning` are different values, so filter levels with `in`.
+- **Application logs** - Log messages the app wrote while handling a request, retrieved across requests through `application-logs` or embedded in `request-details` as the `logs` field. Each log belongs to a request (`request_uuid`) and, if traced, to a span (`trace_id`, `span_id`).
 - **Traces and spans** - Spans are OpenTelemetry units of work retrieved through `spans` or embedded in `request-details`. Identity is `(app_id, trace_id, span_id)`; parent links use `parent_span_id` within the same app and trace. Spans can exist without request logs. Multiple requests can share a trace.
 - **Annotations and alerts** — Annotations mark a point in time (`timestamp`), for one environment or all (`env` is null). Alerts have `triggered_at` and `resolved_at` (null while ongoing). Use both to explain changes in metrics.
 
@@ -125,7 +125,7 @@ All commands are run via `npx @apitally/cli <command>`. For full details, see [r
 
      Results are newest first by default, also with `--limit`. Use `--sort-direction asc` for the oldest first. `--fields` replaces the defaults.
 
-   - **Application logs** - for what the app logged: messages, warnings and errors across requests, or the requests that logged a given message. Filter `message` with `contains` and `level` with `in` (levels are not standardized). See the pattern below and the [full field/filter contract](references/commands.md#application-logs).
+   - **Application logs** - for what the app logged: messages, warnings and errors across requests, or the requests that logged a given message. See the pattern below and the [full field/filter contract](references/commands.md#application-logs).
 
    - **Spans** - for slow database or external calls, instrumentation scopes, span errors, or events. Use `spans` to discover matching spans, then fetch discovered trace IDs without the discovery filters or sampling to inspect sibling spans. See the trace patterns below and the [full field/filter contract](references/commands.md#spans).
 

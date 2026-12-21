@@ -211,7 +211,7 @@ CREATE TABLE application_logs (
     trace_id     VARCHAR,            -- trace of the request
     span_id      VARCHAR,            -- span in which the app wrote the log
     env          VARCHAR,
-    level        VARCHAR,            -- lowercase, as named by the language or framework, e.g. "warn" or "warning"
+    level        VARCHAR,
     logger       VARCHAR,
     file         VARCHAR,
     line         INTEGER,
