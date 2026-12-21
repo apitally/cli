@@ -776,16 +776,23 @@ fn main() {
     let cli = Cli::parse();
     if let Err(err) = run(cli) {
         // The reader of stdout stopped early, e.g. `| head`, which is not a failure.
-        if err.chain().any(|cause| {
-            cause
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe)
-        }) {
+        if is_broken_pipe(&err) {
             std::process::exit(0);
         }
         eprintln!("{} {err:#}", utils::ansi("1;31", "error:"));
         std::process::exit(exit_code(&err));
     }
+}
+
+fn is_broken_pipe(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        // serde_json::Error doesn't have the io::Error it wraps in its source chain.
+        let kind = cause
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind)
+            .or_else(|| cause.downcast_ref::<serde_json::Error>()?.io_error_kind());
+        kind == Some(std::io::ErrorKind::BrokenPipe)
+    })
 }
 
 fn exit_code(err: &anyhow::Error) -> i32 {
@@ -1078,6 +1085,25 @@ mod tests {
         // Non-CliError falls back to 1
         assert_eq!(exit_code(&anyhow::anyhow!("generic")), 1);
         assert_eq!(exit_code(&std::io::Error::other("write failed").into()), 1);
+    }
+
+    #[test]
+    fn test_is_broken_pipe() {
+        struct ClosedPipe;
+        impl std::io::Write for ClosedPipe {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let io_err = std::io::Write::write_all(&mut ClosedPipe, b"row").unwrap_err();
+        assert!(is_broken_pipe(&io_err.into()));
+        let json_err = serde_json::to_writer(ClosedPipe, "row").unwrap_err();
+        assert!(is_broken_pipe(&json_err.into()));
+        assert!(!is_broken_pipe(&utils::api_err("test")));
     }
 
     #[test]
