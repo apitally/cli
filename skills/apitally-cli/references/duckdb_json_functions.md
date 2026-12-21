@@ -1,6 +1,6 @@
 # DuckDB JSON Functions
 
-Functions for querying `request_body_json`/`response_body_json`/`custom_attributes` columns in `request_logs`, `attributes`/`events` columns in `spans` and the `attributes` column in `consumers` (DuckDB `JSON` type).
+Functions for querying `request_body_json`/`response_body_json`/`custom_attributes` columns in `request_logs`, `attributes`/`events` columns in `spans` and the `attributes` column in `consumers` (DuckDB `JSON` type). `sql` outputs values of this type as strings.
 
 ## Extraction Operators
 

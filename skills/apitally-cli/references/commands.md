@@ -540,7 +540,7 @@ npx @apitally/cli sql [--db <path>] < query.sql
 echo "<query>" | npx @apitally/cli sql [--db <path>]
 ```
 
-Run a SQL query against a local DuckDB database. The query can be passed as an argument or read from stdin. Outputs NDJSON to stdout. Errors in the query exit with code 4.
+Run a SQL query against a local DuckDB database. The query can be passed as an argument or read from stdin. Outputs NDJSON to stdout.
 
 - `--db`: Path to DuckDB database
 
