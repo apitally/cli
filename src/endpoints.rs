@@ -118,7 +118,7 @@ mod tests {
          "excluded": true, "target_response_time_ms": 800, "expected_error_status_codes": []}
     ], "next_token": null}"#;
 
-    fn mock_endpoints_endpoint(server: &mut mockito::Server) -> mockito::Mock {
+    fn mock_endpoints_endpoint(server: &mut mockito::Server, expected: usize) -> mockito::Mock {
         server
             .mock("GET", "/v2/apps/1/endpoints")
             .match_header("authorization", "Bearer test-key")
@@ -134,6 +134,7 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(ENDPOINTS_JSON)
+            .expect(expected)
             .create()
     }
 
@@ -157,7 +158,7 @@ mod tests {
     #[test]
     fn test_run_ndjson() {
         let mut server = mockito::Server::new();
-        let mock = mock_endpoints_endpoint(&mut server);
+        let mock = mock_endpoints_endpoint(&mut server, 1);
         let rows = parse_ndjson(&run_endpoints(&server, None));
         mock.assert();
         let expected: serde_json::Value = serde_json::from_str(ENDPOINTS_JSON).unwrap();
@@ -167,7 +168,7 @@ mod tests {
     #[test]
     fn test_run_with_db() {
         let mut server = mockito::Server::new();
-        let mock = mock_endpoints_endpoint(&mut server).expect(2);
+        let mock = mock_endpoints_endpoint(&mut server, 2);
         let (_dir, db_path) = temp_db();
         run_endpoints(&server, Some(&db_path));
         run_endpoints(&server, Some(&db_path));

@@ -125,7 +125,7 @@ mod tests {
          "triggered_at": "2026-12-09T21:40:00Z", "resolved_at": "2026-12-09T22:05:00Z", "muted": true}
     ], "next_token": null}"#;
 
-    fn mock_alerts_endpoint(server: &mut mockito::Server) -> mockito::Mock {
+    fn mock_alerts_endpoint(server: &mut mockito::Server, expected: usize) -> mockito::Mock {
         server
             .mock("GET", "/v2/apps/1/alerts")
             .match_header("authorization", "Bearer test-key")
@@ -140,6 +140,7 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(ALERTS_JSON)
+            .expect(expected)
             .create()
     }
 
@@ -164,7 +165,7 @@ mod tests {
     #[test]
     fn test_run_ndjson() {
         let mut server = mockito::Server::new();
-        let mock = mock_alerts_endpoint(&mut server);
+        let mock = mock_alerts_endpoint(&mut server, 1);
         let rows = parse_ndjson(&run_alerts(&server, None));
         mock.assert();
         let expected: serde_json::Value = serde_json::from_str(ALERTS_JSON).unwrap();
@@ -174,7 +175,7 @@ mod tests {
     #[test]
     fn test_run_with_db() {
         let mut server = mockito::Server::new();
-        let mock = mock_alerts_endpoint(&mut server).expect(2);
+        let mock = mock_alerts_endpoint(&mut server, 2);
         let (_dir, db_path) = temp_db();
         run_alerts(&server, Some(&db_path));
         run_alerts(&server, Some(&db_path));
