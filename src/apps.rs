@@ -127,20 +127,21 @@ mod tests {
         ]
     }]}"#;
 
-    fn mock_apps_endpoint(server: &mut mockito::Server) -> mockito::Mock {
+    fn mock_apps_endpoint(server: &mut mockito::Server, expected: usize) -> mockito::Mock {
         server
             .mock("GET", "/v2/apps")
             .match_header("authorization", "Bearer test-key")
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(APPS_JSON)
+            .expect(expected)
             .create()
     }
 
     #[test]
     fn test_run_ndjson() {
         let mut server = mockito::Server::new();
-        let mock = mock_apps_endpoint(&mut server);
+        let mock = mock_apps_endpoint(&mut server, 1);
 
         let mut buf = Vec::new();
         run(None, Some("test-key"), Some(&server.url()), &mut buf).unwrap();
@@ -163,7 +164,7 @@ mod tests {
     #[test]
     fn test_run_with_db() {
         let mut server = mockito::Server::new();
-        let mock = mock_apps_endpoint(&mut server).expect(2);
+        let mock = mock_apps_endpoint(&mut server, 2);
         let (_dir, db_path) = temp_db();
 
         // Tables of an older version are recreated, keeping other tables

@@ -96,7 +96,7 @@ mod tests {
         {"id": 30, "name": "Pro, annual", "consumers": 96}
     ], "next_token": null}"#;
 
-    fn mock_groups_endpoint(server: &mut mockito::Server) -> mockito::Mock {
+    fn mock_groups_endpoint(server: &mut mockito::Server, expected: usize) -> mockito::Mock {
         server
             .mock("GET", "/v2/apps/1/consumer-groups")
             .match_header("authorization", "Bearer test-key")
@@ -109,6 +109,7 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(GROUPS_JSON)
+            .expect(expected)
             .create()
     }
 
@@ -130,7 +131,7 @@ mod tests {
     #[test]
     fn test_run_ndjson() {
         let mut server = mockito::Server::new();
-        let mock = mock_groups_endpoint(&mut server);
+        let mock = mock_groups_endpoint(&mut server, 1);
         let rows = parse_ndjson(&run_groups(&server, None));
         mock.assert();
         assert_eq!(
@@ -145,7 +146,7 @@ mod tests {
     #[test]
     fn test_run_with_db() {
         let mut server = mockito::Server::new();
-        let mock = mock_groups_endpoint(&mut server).expect(2);
+        let mock = mock_groups_endpoint(&mut server, 2);
         let (_dir, db_path) = temp_db();
         run_groups(&server, Some(&db_path));
         run_groups(&server, Some(&db_path));
