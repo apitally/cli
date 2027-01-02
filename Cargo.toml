@@ -7,12 +7,12 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1"
-arrow = { version = "=60.2.0", default-features = false, features = [
+arrow = { version = "=60.3.0", default-features = false, features = [
     "ipc",
     "json",
     "chrono-tz",
 ] }
-arrow-ipc = { version = "=60.2.0", features = ["lz4"] }
+arrow-ipc = { version = "=60.3.0", features = ["lz4"] }
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "7"
 duckdb = { git = "https://github.com/duckdb/duckdb-rs", tag = "v1.20001.0", features = [
